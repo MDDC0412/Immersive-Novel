@@ -1,0 +1,29 @@
+# 运行时依赖（Python 3.12）
+# 新增依赖前先核对 AGENTS.md §3.1「活库」指标，并同步 README 致谢表。
+
+fastapi>=0.115
+uvicorn[standard]>=0.32
+python-multipart>=0.0.12
+
+sqlalchemy>=2.0.36
+aiosqlite>=0.20
+
+pydantic>=2.9
+pydantic-settings>=2.6
+
+httpx>=0.27
+
+numpy>=2.1
+jieba>=0.42.1
+bm25s>=0.2.6
+
+python-docx>=1.1
+ebooklib>=0.18        # AGPL-3.0，用户已同意（见 AGENTS.md §3.1 许可证策略）
+markdown-it-py>=3.0
+charset-normalizer>=3.4
+
+cryptography>=43
+
+# 待接入（先不做）：
+# - .doc 老格式：LibreOffice headless 转换，无则 antiword 兜底
+# - .epub：ebooklib 许可证为 GPL 系，暂不引入，等确认替代方案

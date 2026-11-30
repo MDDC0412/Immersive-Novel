@@ -1,0 +1,23 @@
+# 统一换行，避免 Windows 与 Linux 之间产生无意义 diff
+* text=auto eol=lf
+
+# 二进制：不做行尾转换，也不做文本 diff
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.docx binary
+*.doc binary
+*.epub binary
+*.db binary
+
+# 文档与配置：显式声明为文本
+*.md text eol=lf
+*.py text eol=lf
+*.ts text eol=lf
+*.vue text eol=lf
+*.css text eol=lf
+*.json text eol=lf
+*.toml text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf

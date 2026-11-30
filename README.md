@@ -100,6 +100,7 @@ data/         运行时数据（gitignore）
 | ebooklib | .epub 解析 | **AGPL-3.0-or-later** | https://github.com/aerkalov/ebooklib |
 | markdown-it-py | Markdown 解析 | MIT | https://github.com/executablebooks/markdown-it-py |
 | charset-normalizer | 编码识别 | MIT | https://github.com/jawah/charset_normalizer |
+| pywin32 | `.doc` 转换（Word COM，仅 Windows） | PSF-2.0 | https://github.com/mhammond/pywin32 |
 | Vue | 前端框架 | MIT | https://github.com/vuejs/core |
 | Vite | 构建工具 | MIT | https://github.com/vitejs/vite |
 | Pinia | 状态管理 | MIT | https://github.com/vuejs/pinia |

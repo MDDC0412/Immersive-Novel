@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import os
 import re
 import shutil
 import subprocess
@@ -235,6 +237,56 @@ def find_antiword() -> str | None:
     return shutil.which("antiword")
 
 
+def word_com_available() -> bool:
+    """Windows + 已安装 Microsoft Office / WPS 时，可以用 COM 转 .doc。
+
+    只查注册表，不启动 Word——启动一次要一两秒，探测不该付这个代价。
+    """
+    if os.name != "nt":
+        return False
+    try:
+        import win32com.client  # noqa: F401
+    except ImportError:
+        return False
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, "Word.Application"):
+            return True
+    except OSError:
+        return False
+
+
+def _convert_doc_with_word(src: Path, out_dir: Path) -> Path | None:
+    """用 Word COM 把 .doc 另存为 .docx。失败一律返回 None，由上层继续降级。"""
+    try:
+        import pythoncom
+        import win32com.client
+    except ImportError:
+        return None
+
+    target = out_dir / f"{src.stem}.docx"
+    pythoncom.CoInitialize()  # 进程池/线程里也必须先初始化 COM
+    word = None
+    try:
+        word = win32com.client.DispatchEx("Word.Application")
+        word.Visible = False
+        word.DisplayAlerts = 0
+        doc = word.Documents.Open(str(src), ReadOnly=True, AddToRecentFiles=False, Visible=False)
+        try:
+            doc.SaveAs2(str(target), FileFormat=16)  # wdFormatXMLDocument
+        finally:
+            doc.Close(SaveChanges=0)
+        return target if target.exists() else None
+    except Exception:  # COM 抛出的异常类型很杂，一律视为「这条路走不通」
+        return None
+    finally:
+        if word is not None:
+            with contextlib.suppress(Exception):
+                word.Quit()
+        pythoncom.CoUninitialize()
+
+
 def parse_doc(path: Path, fallback_title: str) -> ParsedDocument:
     """.doc 是二进制复合文档，Python 没有可靠的纯 Python 解析器。
 
@@ -269,6 +321,18 @@ def parse_doc(path: Path, fallback_title: str) -> ParsedDocument:
         finally:
             shutil.rmtree(out_dir, ignore_errors=True)
 
+    if word_com_available():
+        out_dir = path.parent / f".conv_{path.stem}"
+        out_dir.mkdir(exist_ok=True)
+        try:
+            converted = _convert_doc_with_word(path, out_dir)
+            if converted is not None:
+                parsed = parse_docx(converted, fallback_title)
+                parsed.format = "doc"
+                return parsed
+        finally:
+            shutil.rmtree(out_dir, ignore_errors=True)
+
     antiword = find_antiword()
     if antiword:
         try:
@@ -288,8 +352,11 @@ def parse_doc(path: Path, fallback_title: str) -> ParsedDocument:
 
     raise AppError(
         code=ErrorCode.UNSUPPORTED_FORMAT,
-        message="无法解析 .doc：这台机器上没有 LibreOffice 或 antiword",
-        detail="请用 Word / WPS 把文件另存为 .docx 后重新上传，或安装 LibreOffice。",
+        message="无法解析 .doc：这台机器上没有 LibreOffice、Microsoft Office 或 antiword",
+        detail=(
+            "三条路都不可用。任选其一：① 用 Word / WPS 打开后另存为 .docx 再上传；"
+            "② 安装 LibreOffice；③ 安装 Microsoft Office（本机会自动走 Word 转换）。"
+        ),
         status_code=400,
     )
 

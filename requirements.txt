@@ -24,6 +24,10 @@ charset-normalizer>=3.4
 
 cryptography>=43
 
+# .doc（Word 97-2003）转换：走 Word COM，仅 Windows 且已装 Office/WPS 时生效。
+# Linux/Docker 里自动跳过，走 LibreOffice → antiword 降级链。
+pywin32>=306; sys_platform == "win32"
+
 # 待接入（先不做）：
 # - .doc 老格式：LibreOffice headless 转换，无则 antiword 兜底
 # - .epub：ebooklib 许可证为 GPL 系，暂不引入，等确认替代方案

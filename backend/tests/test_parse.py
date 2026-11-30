@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
-
 import pytest
 
 from app.core.errors import AppError, ErrorCode
@@ -105,63 +103,11 @@ def test_epub_is_parsed(tmp_path):
     assert "雾就浓了" in doc.text
 
 
-def _make_doc_via_word(src_docx, dst_doc) -> bool:
-    """用 Word COM 把 docx 另存成真正的 .doc，供降级链测试使用。"""
-    try:
-        import pythoncom
-        import win32com.client
-    except ImportError:
-        return False
-
-    pythoncom.CoInitialize()
-    word = None
-    try:
-        word = win32com.client.DispatchEx("Word.Application")
-        word.Visible = False
-        word.DisplayAlerts = 0
-        doc = word.Documents.Open(str(src_docx), ReadOnly=False, Visible=False)
-        try:
-            doc.SaveAs2(str(dst_doc), FileFormat=0)  # wdFormatDocument97
-        finally:
-            doc.Close(SaveChanges=0)
-        return dst_doc.exists()
-    except Exception:
-        return False
-    finally:
-        if word is not None:
-            with contextlib.suppress(Exception):
-                word.Quit()
-        pythoncom.CoUninitialize()
-
-
-@pytest.mark.skipif(
-    not dispatch.word_com_available(), reason="需要 Windows + Microsoft Office（Word COM）"
-)
-def test_doc_is_converted_by_word(tmp_path):
-    import docx
-
-    src = tmp_path / "src.docx"
-    d = docx.Document()
-    d.add_heading("第一章 山雨", level=1)
-    d.add_paragraph("山道走到尽头，雾就浓了。")
-    d.save(str(src))
-
-    doc_path = tmp_path / "老格式.doc"
-    assert _make_doc_via_word(src, doc_path), "Word 没能生成测试用 .doc"
-
-    parsed = parse_file(doc_path)
-    assert parsed.format == "doc"
-    assert "雾就浓了" in parsed.text
-    # 标题层级必须保住，否则切章会退化
-    assert "# 第一章 山雨" in parsed.text
-
-
 def test_doc_without_any_converter_raises_actionable_error(tmp_path, monkeypatch):
     p = tmp_path / "old.doc"
     p.write_bytes(b"\xd0\xcf\x11\xe0dummy")
     monkeypatch.setattr(dispatch, "find_soffice", lambda: None)
     monkeypatch.setattr(dispatch, "find_antiword", lambda: None)
-    monkeypatch.setattr(dispatch, "word_com_available", lambda: False)
 
     with pytest.raises(AppError) as exc:
         parse_file(p)

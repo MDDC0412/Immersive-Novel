@@ -13,9 +13,13 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.api import books as books_api
+from app.api import system as system_api
 from app.config import settings
 from app.core import paths
 from app.core.errors import AppError, ErrorCode
+from app.db.session import dispose_engine, init_db
+from app.workers.cpu import init_pool, shutdown_pool
 
 logger = logging.getLogger("novel")
 
@@ -30,7 +34,11 @@ async def lifespan(app: FastAPI):
     paths.ensure_dirs()
     logger.info("data dir ready: %s", paths.data_dir())
     logger.info("env=%s single-process=yes", settings.app_env)
+    await init_db()
+    init_pool()
     yield
+    shutdown_pool()
+    await dispose_engine()
     logger.info("shutdown")
 
 
@@ -50,6 +58,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(books_api.router)
+app.include_router(system_api.router)
 
 
 @app.exception_handler(AppError)

@@ -83,6 +83,16 @@ data/         运行时数据（gitignore）
 
 ---
 
+## 已知限制
+
+| 项 | 说明 |
+|---|---|
+| `.doc`（Word 97-2003） | **不承诺支持**。Python 没有可靠的纯 Python 解析器；若环境里装了 LibreOffice 或 antiword，会尽力转换，否则明确报错并提示另存为 `.docx`。 |
+| 扫描版 PDF | 不支持，也不计划支持（无 OCR）。 |
+| 进程内 Office 自动化 | 已移除。COM 转换功能可用，但会让解释器在退出时崩溃，对单进程后端是致命风险。 |
+
+---
+
 ## 致谢与许可
 
 本项目优先使用**活跃维护的开源项目**；以下组件按 AGENTS.md §3.1 登记。
@@ -100,7 +110,6 @@ data/         运行时数据（gitignore）
 | ebooklib | .epub 解析 | **AGPL-3.0-or-later** | https://github.com/aerkalov/ebooklib |
 | markdown-it-py | Markdown 解析 | MIT | https://github.com/executablebooks/markdown-it-py |
 | charset-normalizer | 编码识别 | MIT | https://github.com/jawah/charset_normalizer |
-| pywin32 | `.doc` 转换（Word COM，仅 Windows） | PSF-2.0 | https://github.com/mhammond/pywin32 |
 | Vue | 前端框架 | MIT | https://github.com/vuejs/core |
 | Vite | 构建工具 | MIT | https://github.com/vitejs/vite |
 | Pinia | 状态管理 | MIT | https://github.com/vuejs/pinia |

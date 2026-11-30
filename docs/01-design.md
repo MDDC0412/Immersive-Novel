@@ -16,7 +16,7 @@
 | 校验 | Pydantic v2 + pydantic-settings | |
 | 向量 | **SQLite BLOB + NumPy 精确检索**（见 §3.5） | 不用 Chroma/Qdrant |
 | 全文 | jieba 词级 + 字符 bigram，自实现 BM25 | 沿用 RAG 项目思路，加 bigram 一路 |
-| 文档解析 | python-docx / ebooklib / markdown-it-py / charset-normalizer；`.doc` 走 LibreOffice headless → antiword 兜底 | |
+| 文档解析 | python-docx / ebooklib / markdown-it-py / charset-normalizer；`.doc` 不承诺支持（有 LibreOffice/antiword 时子进程尽力转换） | |
 | 编排 | **手写**（无 LangChain / LangGraph） | 流程固定为四个节点 |
 | 前端 | Vite + Vue 3 + TS + Element Plus + Pinia + vue-router | 与 RAG 项目一致 |
 | 类型同步 | `openapi-typescript` 从 `/openapi.json` 生成 | CI 校验生成结果与提交版一致 |

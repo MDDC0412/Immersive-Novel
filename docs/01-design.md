@@ -1,0 +1,417 @@
+# 实现方案（v0.1）
+
+> 依据：[需求冻结文档](00-requirements.md)。技术栈已定稿，本文给出目录、数据表、接口、任务模型。
+> 状态：待评审，未编码。
+
+---
+
+## 一、技术栈（定稿）
+
+| 层 | 选型 | 备注 |
+|---|---|---|
+| 运行时 | Python 3.12（**conda 环境**） | 与 RAG 项目习惯一致（那边是 3.11），本项目的环境名建议 `novel312` |
+| 依赖管理 | **conda 建环境 + pip + `requirements.txt`** | 不引入 uv。`requirements.txt` 与 `requirements-dev.txt` 双文件；锁版本用 `pip freeze` 产物 `requirements.lock.txt` |
+| Web | FastAPI + uvicorn | 单进程（见约束） |
+| 数据 | SQLAlchemy 2（async）+ aiosqlite | 与 RAG 项目一致 |
+| 校验 | Pydantic v2 + pydantic-settings | |
+| 向量 | **SQLite BLOB + NumPy 精确检索**（见 §3.5） | 不用 Chroma/Qdrant |
+| 全文 | jieba 词级 + 字符 bigram，自实现 BM25 | 沿用 RAG 项目思路，加 bigram 一路 |
+| 文档解析 | python-docx / ebooklib / markdown-it-py / charset-normalizer；`.doc` 走 LibreOffice headless → antiword 兜底 | |
+| 编排 | **手写**（无 LangChain / LangGraph） | 流程固定为四个节点 |
+| 前端 | Vite + Vue 3 + TS + Element Plus + Pinia + vue-router | 与 RAG 项目一致 |
+| 类型同步 | `openapi-typescript` 从 `/openapi.json` 生成 | CI 校验生成结果与提交版一致 |
+| 部署 | Docker Compose（backend + nginx 托管前端静态资源） | 生产只引用镜像 |
+
+### 关键约束
+
+1. **后端单进程**。SQLite 单写者 + 进程内向量缓存，不允许多 worker，不允许第二进程指同一 `data/`。
+2. **CPU 密集任务一律进 `ProcessPoolExecutor`**：解析、切章、jieba 分词、bigram 倒排、BM25 IDF 重算。`async def` 里禁止直接调用。
+3. **网络类长任务进 IO 池**：embedding、重排、LLM、TTS、生图。
+4. **本地 GPU 任务共用一把锁**：本地 TTS 与本地生图串行，避免 6GB 卡互抢。
+
+---
+
+## 二、目录结构
+
+```
+backend/
+  app/
+    main.py               入口：生命周期、异常、CORS、静态挂载
+    config.py             pydantic-settings，读 .env
+    api/                  路由层，只做校验与编排
+      books.py            上传/书架/删除/进度
+      chapters.py         章节列表、正文、切章修正
+      chat.py             会话、消息、SSE
+      providers.py        五类供应商 CRUD + 体检
+      voices.py           音色槽、试听、克隆上传
+      images.py           场景、插图、重新生成
+      jobs.py             任务队列查询/取消/重试
+      settings.py         全局设置、能力总览
+    services/
+      ingest/             解析 → 切章 → 段落 → 预览修正
+        dispatch.py       按格式分派
+        txt.py md.py docx.py doc.py epub.py
+        chapter_split.py  三层降级切章
+        segment.py        段落切分 + 锚点
+      indexing/           分块、向量、BM25、摘要
+      retrieval/          三路召回、RRF、重排、剧透过滤
+      chat/               历史窗口、query 改写、SSE、引用
+      tts/                分句、句子分类、音色路由、合成、缓存
+      image/              场景卡、预生成队列、一致性策略
+      cost/               计价与预估
+      capability.py       能力探测与降级决策（全项目唯一真相源）
+    providers/
+      base.py             HTTP 出口、错误翻译、连通性测试
+      llm.py embed.py rerank.py tts.py image.py
+    workers/
+      queue.py            任务表 + 领取 + 重试 + 优先级
+      cpu.py              ProcessPool 入口
+      io.py               IO 池
+    db/
+      base.py models.py session.py seed.py
+    core/
+      errors.py logger.py crypto.py time.py paths.py
+    schemas/              请求/响应模型（OpenAPI 由此生成）
+    prompts/              内置提示词常量
+  tests/
+  Dockerfile
+
+frontend/
+  src/
+    views/               书架、阅读器、对话、供应商、音色、任务、设置
+    components/          阅读器、播放器、场景卡、引用气泡、能力徽标
+    stores/              book、reader、player、chat、capability
+    api/                 接口封装 + SSE 解析 + 生成的 types.ts
+    router/
+    styles/
+  Dockerfile  nginx.conf
+
+docs/                   本目录
+data/                   运行时数据（gitignore）
+```
+
+---
+
+## 三、数据表
+
+### 3.1 内容
+
+```sql
+books(
+  id, title, author, source_format, file_path, file_sha256 UNIQUE,
+  total_chars, chapter_count, status,            -- uploading|parsing|ready|failed
+  cover_path, created_at,
+  book_summary,                                   -- 全书梗概（LLM，缺省为空）
+  book_summary_vec BLOB, book_summary_dim,        -- 书目层向量
+  tags_json                                       -- 类型标签，供书目层 BM25
+)
+
+chapters(
+  id, book_id, idx, title,
+  char_start, char_end,
+  split_source,                                   -- heading|regex|weak|fallback|manual
+  created_at
+)
+
+segments(                                         -- 段落，一切锚点的基础
+  id, book_id, chapter_id, idx,
+  text, char_offset,
+  kind                                            -- para|heading|quote|blank
+)
+
+chunks(                                           -- 检索单元（原文）
+  id, book_id, chapter_id,
+  idx, text, seg_start, seg_end,
+  is_confirmed, created_at
+)
+
+chunk_vectors(
+  chunk_id PRIMARY KEY, dim, vec BLOB, norm,
+  model, quant                                      -- f32|f16|i8
+)
+
+bm25_terms(                                       -- 倒排（词级与 bigram 两套）
+  token, kind,                                      -- word|bigram
+  chunk_id, tf,
+  PRIMARY KEY(token, kind, chunk_id)
+)
+bm25_stats(book_id, kind, chunk_id, length)
+bm25_dict(token, kind, df)
+
+chapter_summaries(                                -- 第二层检索单元
+  chapter_id PRIMARY KEY, book_id,
+  summary, entities_json, scenes_json,
+  model, tokens_in, tokens_out, created_at
+)
+```
+
+### 3.2 人物与场景
+
+```sql
+entities(
+  id, book_id, canonical_name, description,
+  first_chapter_id, source                        -- llm|rule
+)
+entity_aliases(
+  id, entity_id, alias, UNIQUE(book_id, alias)
+)
+
+scenes(
+  id, book_id, chapter_id, idx,
+  seg_start, seg_end, beat, visual_prompt,
+  entity_ids_json, style, seed,
+  image_path, image_status,                       -- pending|queued|generating|ready|failed
+  error, created_at, UNIQUE(chapter_id, idx)
+)
+```
+
+### 3.3 朗读
+
+```sql
+voice_profiles(
+  id, book_id, slot,                               -- 0=旁白, 1..6=角色
+  role, display_name, entity_id,
+  provider_id, voice_id,                           -- 从音色库挑选
+  clone_audio_path, clone_ref_text,                -- 克隆
+  preview_path, UNIQUE(book_id, slot)
+)
+
+utterances(
+  id, book_id, chapter_id, seg_id, idx,
+  text, kind,                                      -- narration|dialogue|inner
+  speaker_id,                                      -- entities.id, 可空
+  voice_slot, provider_id, voice_id,
+  audio_path, duration_ms, status, error,
+  created_at
+)
+```
+
+### 3.4 存储与供应商
+
+```sql
+providers(
+  id, kind,                                        -- llm|embed|rerank|tts|image
+  name, protocol, base_url,
+  api_key_enc, model,
+  extra_json,                                      -- 音色表、默认参数
+  pricing_json,                                    -- 计价
+  capabilities_json,                               -- text_to_image|image_edit|reference_lock|clone
+  is_default, last_check_json, created_at
+)
+
+task_jobs(
+  id, kind,                                        -- parse|chunk|embed|summary|image|tts
+  book_id, ref_id, priority,                        -- 0 最高
+  status,                                          -- queued|running|done|failed|canceled
+  attempts, max_attempts,
+  payload_json, error, retryable,
+  created_at, started_at, finished_at
+)
+
+reading_progress(
+  book_id PRIMARY KEY,
+  chapter_id, seg_id, mode,                         -- text|audio
+  audio_ms, updated_at
+)
+
+chats(id, book_id, title, mode, created_at)        -- mode: companion|analysis
+messages(
+  id, chat_id, role, content,
+  citations_json, trace_json, tokens, created_at
+)
+
+usage_events(                                     -- 事后记账，成本面板的真相源
+  id, book_id, kind,                               -- llm|embed|rerank|tts|image|upscale
+  provider_id, action,                             -- 具体动作，见需求文档 §3.10 动作清单
+  qty, unit,                                       -- tokens|chars|images|requests
+  unit_price,                                      -- 调用当时的单价快照
+  cost, currency, created_at, ref_id                -- ref_id 指回章/场景/消息
+)
+```
+
+### 3.5 向量检索方案（不用向量数据库）
+
+**理由**：单本书 300 章 × 10 块 ≈ 3000 块，1024 维 float32 仅约 12 MB。在这个量级上，**ANN 索引纯属负担**——暴力余弦是精确解，且更快。
+
+**但检索范围并不总是「一本书」。** 用户可能不记得是哪本书、直接问「哪本书里有个人叫韩立」。这不需要跨书扫向量，需要的是再加一层。
+
+| 层 | 检索单元 | 规模 | 职责 |
+|---|---|---|---|
+| 书目层 | 一本书 = 1 个向量（书名 + 作者 + 全书梗概 + 主要人物 + 类型标签） | 100 本书 = 100 个向量 | 「不知道哪本」→ 候选 3–5 本 |
+| 章节层 | 一章 = 1 个摘要 | 单本约 300 个 | 定位到若干章 |
+| 段落层 | 一个块 = 1 个向量 | 单本约 3000 个 | 精确命中、引用原文 |
+
+全局模式（不绑定书）的路由：
+
+```
+question
+  → 书目层向量路由（语义，扫描 100 个向量，微秒级）   → 候选 A、C、F
+  → 全库 BM25（关键词，倒排天然跨书，零额外成本）      → 候选 A、D
+  → 合并候选书 → 在各候选书内加载块向量做段落层精检
+```
+
+BM25 这一路很关键：倒排表本就是全库共享的（一个 token 的 posting list 天然包含所有书的 chunk_id），所以「跨书关键词检索」不增加任何存储或查询成本，且对「记得名字、记不住情节」的提问比向量更准。
+
+**内存约束的正确表述**：不是「永远只查一本书」，而是**任何一次检索只加载它需要的那一小部分向量**。
+
+- 全局模式：100 个书级向量，约 0.4 MB；
+- 书内模式：那一本的 3000 个块向量，约 12 MB；
+- 两者都不需要把书架全量塞进内存。（50 本书全量常驻 = 15 万块 × 1024 维 × 4B ≈ 614 MB，那才需要 ANN + 量化。）
+
+落地细节：
+
+- 向量以 `BLOB`（float32 或 int8 量化）存 SQLite，随书一起。
+- 检索时按 `book_id` 取出该书矩阵，`np.dot` 批量算余弦，取 top-k。
+- 按 `book_id` 做 LRU 缓存（最多 2 本，约 25 MB），切书时重算。
+- 全部收敛在 `VectorStore` 接口后：`upsert / search / delete_book / rebuild / search_books`。将来换 `sqlite-vec` 或 Qdrant 只改这一个实现。
+
+这样「内存小」和「检索准」同时成立，且备份就是一个 `app.db` 文件。
+
+**全局模式的已知弱点**：书级路由依赖书名/梗概，若提问命中的细节只存在于正文、梗概里没有，语义路会选错书。缓解是上面那第二路全库 BM25；若仍落空，向用户明示「未在你书架的梗中命中，以下是从正文关键词检索到的片段」，而不是硬答。
+
+---
+
+## 四、接口清单（M1 范围标注）
+
+### 书架与内容（M1）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/books` | 上传（multipart），返回 book + job_id |
+| GET | `/api/books` | 书架列表（含状态、进度、插图数） |
+| GET | `/api/books/{id}` | 详情 |
+| DELETE | `/api/books/{id}` | 删书（级联清理文件与向量） |
+| GET | `/api/books/{id}/chapters` | 章节目录 |
+| GET | `/api/books/{id}/chapters/{idx}` | 章节正文（段落数组 + 锚点） |
+| PATCH | `/api/books/{id}/chapters` | 切章修正：改名 / 合并 / 拆分 |
+| GET | `/api/books/{id}/progress` | 阅读/收听进度 |
+| PUT | `/api/books/{id}/progress` | 更新进度 |
+
+### 索引与问答（M3）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/books/{id}/index` | 入队索引（可选摘要层） |
+| POST | `/api/books/{id}/reindex` | 重建（换向量模型后） |
+| GET | `/api/books/{id}/index/status` | 进度与统计 |
+| POST | `/api/chat` | 新建会话；`book_id` 可为空 = 全局模式（走三级路由）；含 `mode` |
+| POST | `/api/chat/{id}/messages` | 提问，SSE 流式（trace + citations） |
+| GET | `/api/chat/{id}/messages` | 历史 |
+| PATCH | `/api/chat/{id}` | 切换 companion / analysis |
+
+### 朗读（M2 / M5）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/books/{id}/chapters/{idx}/speech` | 请求该章音频（返回 utterance 队列 + 就绪状态） |
+| GET | `/api/utterances/{id}/audio` | 取音频（支持 Range） |
+| GET/PUT | `/api/books/{id}/voices` | 音色槽（旁白 + 6） |
+| POST | `/api/books/{id}/voices/{slot}/clone` | 上传参考音频 |
+| POST | `/api/books/{id}/voices/{slot}/preview` | 试听 |
+| PATCH | `/api/utterances/{id}` | 手动纠正某句的说话人/音色 |
+
+### 图像（M4）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/books/{id}/scenes/split` | 触发场景切分（入队） |
+| GET | `/api/books/{id}/chapters/{idx}/scenes` | 场景卡列表 |
+| POST | `/api/scenes/{id}/image` | 生成/重生成（按优先级入队） |
+| POST | `/api/books/{id}/images/prefetch` | 指定章节范围预生成 |
+
+### 供应商与设置（M1 起）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET/POST/PATCH/DELETE | `/api/providers` | 五类供应商 CRUD |
+| POST | `/api/providers/{id}/check` | 体检（延迟、模型列表、能力探测） |
+| GET | `/api/capability` | **能力总览**：五类各自的可用/降级/未配置 |
+| GET/PUT | `/api/settings` | 记忆窗口、剧透模式默认值、每章图数等 |
+| POST | `/api/cost/estimate` | **动态预估**：传入书的统计 + 当前开关组合，返回分项 / 合计 / 未计入项 / 预计耗时 |
+| GET | `/api/cost/usage` | 记账查询（按书 / 按动作 / 按时间区间聚合） |
+| GET/PUT | `/api/cost/budget` | 预算上限（单本 / 全库），到达即暂停队列 |
+| GET | `/api/jobs` | 任务队列（含优先级、进度） |
+| POST | `/api/jobs/{id}/cancel` | 取消 |
+
+---
+
+## 五、任务模型
+
+- 一张 `task_jobs` 表，进程内两个池：
+
+| 池 | 干什么 | 并发 |
+|---|---|---|
+| CPU 池（进程序列） | 解析、切章、分段、jieba/bigram 建倒排、IDF 重算 | `min(4, cpu_count)` |
+| IO 池（协程） | embedding、摘要、重排、TTS、生图 | 8，且每类有限流 |
+
+- 领取任务用带条件的 `UPDATE ... WHERE status='queued'` 保证原子性（沿用 RAG 项目）。
+- 失败按指数退避重试，参数类错误（400/鉴权）不重试。
+- 进程重启后重放 `running` 状态的孤儿任务。
+- **优先级只有生图/朗读用**：`当前章=0`、`下一章=1`、`全书=2`；同优先级按入队时间。
+
+---
+
+## 六、M1 交付清单（开工范围）
+
+1. 项目骨架：uv + pyproject、FastAPI 入口、SQLite 建表与迁移、`.env`/`.env.example`/`.gitignore`/`data/`。
+2. 上传与解析：5 种格式分派、编码识别（GBK/UTF-8）、SHA-256 去重、原文件落盘。
+3. 切章三层降级 + 段落锚点 + 预览接口。
+4. 切章修正：改名 / 合并 / 拆分。
+5. 阅读器前端：目录、正文渲染、跳章、字号/主题、进度记忆，以及**双皮肤骨架（`data-skin` 切换 + `tokens.css`）**（不含朗读与插图）。
+6. 任务队列与进度展示。
+7. 供应商配置页 + `capability.py` 能力总览（此时只有"未配置"状态，但骨架必须真跑通）。
+8. Docker compose + 单进程启动脚本。
+
+**M1 验收**：五种格式各传一本，零 AI 配置下能完整读完一本书，切错的章节能手动修正，刷新后回到原位置。
+
+---
+
+## 七、已拍板的小项（原「开工前仍需拍板」）
+
+1. **量化档位**：默认 float32（一本书约 12 MB，无脑精确）；设置里可切 int8（约 3 MB），切换后该书的块向量需重建。
+2. **阅读器渲染**：不整章一次性挂载。按段分组 + IntersectionObserver 分段挂载，保证 10 万字章节不卡。
+3. **超长章**：不引入「节」这一层。章只作逻辑单位；单章超过 20000 字时在阅读器与索引时给「该章过长」提示，不强制切分。TTS 与生图按块批次处理，不依赖章的整体性。
+
+---
+
+## 八、播放进度与插图的实现约定
+
+### 8.1 进度真相源：句子索引
+
+- `utterances.idx` 是章内稳定序号；`reading_progress` 存 `(chapter_id, utterance_idx)`，**不存毫秒**。
+- 播放中，高亮只由 `utterance_idx` 驱动；`audio.currentTime` 仅用于「句内进度条」与跳转定位。
+- 拖动进度条：`target_ms` → 在该章 utterance 的**时长前缀和**上二分查找 → 得到目标 idx。
+- 倍速：`playbackRate` 只改播放速率，不改 idx、不写库。
+- 切章：先落库当前 idx，再加载下一章；若目标章音频未就绪，回落「阅读模式 + 待合成」提示，不假装在播。
+- **因此每条 utterance 合成完必须写入 `duration_ms`**；缺失时按字符数估算并标 `estimated=true`，UI 上不隐藏这个标记。
+
+### 8.2 插图呈现：浮动背景层
+
+- 阅读器容器内有一个 `SceneBackground` 层：`position: fixed`、铺满、`object-fit: cover`、带蒙版与暗角，保证正文对比度。
+- 「当前场景」由**当前可视段落**映射：`segment_id → scene(seg_start..seg_end)`。
+- 场景切换用交叉淡入（300–500 ms）；目标图未就绪时保持上一张或纯色渐变，**不允许出现空窗/黑屏**。
+- 静音阅读时同样显示；播放时与句子推进共用同一映射，不另设一套逻辑。
+- 用户可一键隐藏背景层（阅读偏好），隐藏不影响已生成图片与队列。
+
+---
+
+## 九、视觉系统：双皮肤
+
+方向已定稿：**阅读「素笺」/ 播放「银幕」**。不是两套页面，是同一套组件配两套主题变量。
+
+| | 阅读态 `skin-read` | 播放态 `skin-play` |
+|---|---|---|
+| 参照样张 | `design/mockups/b-paper.html` | `design/mockups/c-screen.html` |
+| 底色 | `#f2ece1` 纸色 + 纸纹 + 内阴影 | `#07080a` + 整屏插图 + 强渐变 |
+| 正文 | 宋体 19px / 2.02，首行缩进 2em，两端对齐 | 无衬线 17px / 1.95，窄栏 33em |
+| 标题 | 楷体，居中，字距 .16em | 宋体，字距 .14em，金色眉题 |
+| 强调色 | 靛 `#31485a` + 朱 `#a8412a`（当前句/印章） | 金 `#d6b072`（当前句/进度/波形） |
+| 背景图 | 11% 不透明度，`mix-blend-mode: multiply` | 100% + `ken burns` 缓动 + 渐变 scrim |
+| 播放器 | 地脚书签带（纸色） | 悬浮玻璃胶囊 |
+
+实现约定：
+
+- 全部颜色、字号、行高、间距收敛在 `frontend/src/styles/tokens.css`，组件里禁止写死色值。
+- 皮肤切换只改根节点上的 `data-skin="read|play"`，不做条件渲染分支。
+- 切换用 300–500ms 交叉淡入；`prefers-reduced-motion` 下退化为直接切换。
+- 字体：先用系统宋体/楷体（零体积）；正式版换 **霞鹜文楷 LXGW WenKai** + **思源宋体 Noto Serif SC**（OFL-1.1，可随项目分发并登记致谢）。

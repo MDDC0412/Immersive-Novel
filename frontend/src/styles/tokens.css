@@ -1,0 +1,163 @@
+/* ============================================================
+   设计令牌 · 唯一色值来源（AGENTS.md §5）
+   组件里禁止写死颜色/字号/间距，一律引用变量。
+   两套皮肤：data-skin="read"（素笺）/ data-skin="play"（银幕）。
+   来源：design/mockups/b-paper.html、c-screen.html
+   ============================================================ */
+
+:root {
+  /* ---- 字体：先用系统字体，零体积；正式版换 OFL 开源字体 ---- */
+  --font-serif: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "STSong", "SimSun", serif;
+  --font-kai: "Kaiti SC", "STKaiti", "KaiTi", "楷体", serif;
+  --font-ui: "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", sans-serif;
+
+  /* ---- 排版尺度 ---- */
+  --fs-body-read: 19px;
+  --lh-body-read: 2.02;
+  --fs-body-play: 17px;
+  --lh-body-play: 1.95;
+  --measure-read: 35em;
+  --measure-play: 33em;
+  --indent: 2em;
+
+  --fs-h1: 2.6rem;
+  --fs-ui: 11px;
+  --fs-micro: 10px;
+  --ls-ui: 0.2em;
+
+  /* ---- 间距（4 的倍数） ---- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+  --sp-7: 48px;
+  --sp-8: 64px;
+
+  /* ---- 圆角 ---- */
+  --radius-sm: 2px;
+  --radius-md: 10px;
+  --radius-lg: 18px;
+  --radius-pill: 999px;
+
+  /* ---- 动效 ---- */
+  --dur-fast: 0.18s;
+  --dur-mid: 0.3s;
+  --dur-slow: 0.5s;
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+
+  /* ---- 层级 ---- */
+  --z-scene: 0;
+  --z-scrim: 1;
+  --z-content: 3;
+  --z-chrome: 4;
+  --z-player: 5;
+  --z-overlay: 20;
+}
+
+/* ============ 阅读态：素笺 ============ */
+[data-skin="read"] {
+  --bg: #f2ece1;
+  --bg-2: #e9e1d2;
+  --fg: #2b251e;
+  --fg-2: #4a4238;
+  --fg-3: #8a8072;
+  --accent: #a8412a; /* 朱：当前句、印章 */
+  --accent-2: #31485a; /* 靛：界面主色 */
+  --accent-soft: rgba(168, 65, 42, 0.22);
+  --hair: rgba(43, 37, 30, 0.16);
+  --glass: rgba(242, 236, 225, 0.72);
+  --shadow: 0 -14px 30px -22px rgba(90, 70, 45, 0.5);
+
+  --scene-opacity: 0.11;
+  --scene-blend: multiply;
+  --scene-scrim: none;
+  --font-body: var(--font-serif);
+  --fs-body: var(--fs-body-read);
+  --lh-body: var(--lh-body-read);
+  --measure: var(--measure-read);
+}
+
+/* ============ 播放态：银幕 ============ */
+[data-skin="play"] {
+  --bg: #07080a;
+  --bg-2: #12151a;
+  --fg: #f5f2ea;
+  --fg-2: #d5d1c7;
+  --fg-3: #8d8a83;
+  --accent: #d6b072; /* 金 */
+  --accent-2: #d6b072;
+  --accent-soft: rgba(214, 176, 114, 0.26);
+  --hair: rgba(245, 242, 234, 0.14);
+  --glass: rgba(20, 22, 26, 0.52);
+  --shadow: 0 30px 70px -40px rgba(0, 0, 0, 0.9);
+
+  --scene-opacity: 1;
+  --scene-blend: normal;
+  --scene-scrim: linear-gradient(
+    180deg,
+    rgba(7, 8, 10, 0.86) 0%,
+    rgba(7, 8, 10, 0.18) 22%,
+    rgba(7, 8, 10, 0.1) 40%,
+    rgba(7, 8, 10, 0.72) 66%,
+    rgba(7, 8, 10, 0.97) 88%,
+    #07080a 100%
+  );
+  --font-body: var(--font-ui);
+  --fs-body: var(--fs-body-play);
+  --lh-body: var(--lh-body-play);
+  --measure: var(--measure-play);
+}
+
+/* ============ 基础重置 ============ */
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-body, var(--font-serif));
+  -webkit-font-smoothing: antialiased;
+  transition: background var(--dur-slow) var(--ease-out), color var(--dur-slow) var(--ease-out);
+}
+
+/* 正文排版基线：两端对齐 + 首行缩进，两种皮肤共用 */
+.prose p {
+  margin: 0 0 1.5em;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  text-align: justify;
+  text-justify: inter-ideograph;
+  text-indent: var(--indent);
+}
+
+/* 正在朗读的那一句：只换强调色，不换版式 */
+.prose .cur {
+  text-indent: 0;
+  color: var(--fg);
+  background: linear-gradient(180deg, transparent 66%, var(--accent-soft) 66%);
+  box-shadow: inset 0 -1px 0 var(--accent);
+}
+
+/* ============ 无障碍 ============ */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* 焦点可见：只用强调色描边，不使用浏览器默认蓝框 */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: var(--radius-sm);
+}

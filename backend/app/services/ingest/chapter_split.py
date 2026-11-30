@@ -210,9 +210,7 @@ def split_chapters(text: str, *, hint: str = "txt", fallback_size: int = 8000) -
     return _build(text, _split_by_size(text, fallback_size))
 
 
-def rebuild_by_ranges(
-    text: str, ranges: list[tuple[str, int, int]]
-) -> list[RawChapter]:
+def rebuild_by_ranges(text: str, ranges: list[tuple[str, int, int]]) -> list[RawChapter]:
     """按用户手动修正的区间重建章节（合并/拆分后调用）。
 
     Args:

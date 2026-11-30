@@ -12,7 +12,7 @@
 | 期 | 内容 | 状态 |
 |---|---|---|
 | — | 需求冻结、实现方案、开发规范、视觉方向 | ✅ 完成 |
-| M1 | 骨架 + 书架 + 解析切章 + 阅读器 + 能力总览 | 🚧 进行中（骨架已就位） |
+| M1 | 骨架 + 书架 + 解析切章 + 阅读器 + 能力总览 + Docker | ✅ 完成 |
 | M2 | TTS 播放器 + 句级高亮同步 | ⬜ |
 | M3 | 索引 + 三路召回 + 双层检索 + 双模式问答 | ⬜ |
 | M4 | 场景切分 + 生图预生成队列 + 插图播放 | ⬜ |
@@ -52,15 +52,30 @@ pip install -r requirements-dev.txt
 # 2. 配置
 copy .env.example .env        # 按需填写，留空即该能力不可用
 
-# 3. 启动后端（必须单进程）
+# 3. 后端（必须单进程）
 cd backend
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
-# 4. 验证
+# 4. 前端（另开一个终端）
+cd frontend
+pnpm install
+pnpm dev                      # http://localhost:5173，/api 已代理到 8000
+
+# 5. 验证
 Invoke-RestMethod http://127.0.0.1:8000/api/health
 ```
 
 接口文档：`http://127.0.0.1:8000/api/docs`
+
+### Docker
+
+```bash
+cp .env.example .env
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+# 访问 http://localhost:8080
+```
+
+数据落在 `./data`（数据库、上传原文件、后续的音频与图片）。
 
 ---
 

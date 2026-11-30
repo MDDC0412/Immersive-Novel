@@ -14,6 +14,13 @@ from app.schemas.system import (
 )
 from app.services.ingest.dispatch import SUPPORTED_EXTS, find_antiword, find_soffice
 
+# 面向用户展示的格式：去掉扩展名点、去掉 markdown 这类别名、.doc 单列
+_DISPLAY_FORMATS = {"txt", "md", "docx", "epub"}
+
+
+def _display_formats() -> list[str]:
+    return sorted({ext.lstrip(".") for ext in SUPPORTED_EXTS} & _DISPLAY_FORMATS)
+
 
 def _provider(base_url: str, model: str) -> ProviderState:
     return ProviderState(state="ready" if (base_url and model) else "missing")
@@ -33,7 +40,7 @@ def snapshot() -> CapabilityOut:
             "image": _provider(settings.seed_image_base_url, settings.seed_image_model),
         },
         parsing=ParsingInfo(
-            formats=sorted(ext.lstrip(".") for ext in SUPPORTED_EXTS),
+            formats=_display_formats(),
             doc_converter=soffice or antiword,
             doc_state="ready" if doc_ready else "missing",
             doc_hint=(

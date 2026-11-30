@@ -26,3 +26,6 @@ Thumbs.db
 
 # 本地笔记
 *.local.md
+
+# 代码索引工具（本地生成，不进仓库）
+.codegraph/

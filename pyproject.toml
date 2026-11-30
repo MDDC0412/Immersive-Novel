@@ -5,7 +5,9 @@ src = ["backend"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
-ignore = ["E501"]  # 行宽交给 formatter
+# E501 行宽交给 formatter；
+# RUF001/002/003 会把手写中文标点判为「易混淆字符」——本项目正文全是中文，必须关掉
+ignore = ["E501", "RUF001", "RUF002", "RUF003"]
 
 [tool.ruff.format]
 quote-style = "double"

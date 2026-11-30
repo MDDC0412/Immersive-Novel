@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from fastapi import APIRouter
 
+from app.schemas.system import CapabilityOut
 from app.services import capability
 
 router = APIRouter(prefix="/api", tags=["system"])
 
 
-@router.get("/capability")
-async def get_capability() -> dict[str, Any]:
+@router.get("/capability", response_model=CapabilityOut)
+async def get_capability() -> CapabilityOut:
     return capability.snapshot()

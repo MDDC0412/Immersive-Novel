@@ -5,41 +5,42 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
-
 from app.config import settings
+from app.schemas.system import (
+    AuthInfo,
+    CapabilityOut,
+    ParsingInfo,
+    ProviderState,
+)
 from app.services.ingest.dispatch import SUPPORTED_EXTS, find_antiword, find_soffice
 
-State = Literal["ready", "missing"]
+
+def _provider(base_url: str, model: str) -> ProviderState:
+    return ProviderState(state="ready" if (base_url and model) else "missing")
 
 
-def _provider(base_url: str, model: str) -> dict[str, Any]:
-    ready = bool(base_url and model)
-    return {"state": "ready" if ready else "missing"}
-
-
-def snapshot() -> dict[str, Any]:
+def snapshot() -> CapabilityOut:
     soffice = find_soffice()
     antiword = find_antiword()
-    doc_state: State = "ready" if (soffice or antiword) else "missing"
+    doc_ready = bool(soffice or antiword)
 
-    return {
-        "providers": {
+    return CapabilityOut(
+        providers={
             "llm": _provider(settings.seed_llm_base_url, settings.seed_llm_model),
             "embed": _provider(settings.seed_embed_base_url, settings.seed_embed_model),
             "rerank": _provider(settings.seed_rerank_base_url, settings.seed_rerank_model),
             "tts": _provider(settings.seed_tts_base_url, settings.seed_tts_model),
             "image": _provider(settings.seed_image_base_url, settings.seed_image_model),
         },
-        "parsing": {
-            "formats": sorted(ext.lstrip(".") for ext in SUPPORTED_EXTS),
-            "doc_converter": soffice or antiword,
-            "doc_state": doc_state,
-            "doc_hint": (
+        parsing=ParsingInfo(
+            formats=sorted(ext.lstrip(".") for ext in SUPPORTED_EXTS),
+            doc_converter=soffice or antiword,
+            doc_state="ready" if doc_ready else "missing",
+            doc_hint=(
                 ""
-                if doc_state == "ready"
+                if doc_ready
                 else "未检测到 LibreOffice / antiword：.doc 会被拒绝，请另存为 .docx"
             ),
-        },
-        "auth": {"enabled": bool(settings.app_access_password_hash)},
-    }
+        ),
+        auth=AuthInfo(enabled=bool(settings.app_access_password_hash)),
+    )

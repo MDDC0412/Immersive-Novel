@@ -225,7 +225,11 @@
 
 ## 六、仍待用户拍板
 
-1. `.doc` 依赖 LibreOffice 这个前提是否接受（没装就只能降级为纯文本）。
+暂无。`.doc` 依赖问题已解决（见下）。
+
+> **`.doc` 的最终方案**：不要求用户安装 LibreOffice。降级链为
+> `LibreOffice → Microsoft Word COM（pywin32，Windows+Office）→ antiword → 可操作报错`。
+> 本机已装 Office 2021，实测可直接解析且保留标题层级。
 
 ## 七、下一步
 

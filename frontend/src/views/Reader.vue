@@ -279,6 +279,8 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="reader" :class="{ 'scene-visible': sceneVisible }">
+    <!-- 黑夜模式的底纹（原「播放模式」那层渐变），与插图背景互不干扰 -->
+    <div v-if="skin === 'play'" class="scene-bg" aria-hidden="true"></div>
     <SceneBackground
       :scenes="scenes"
       :image-only="imageOnly"

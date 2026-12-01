@@ -49,6 +49,10 @@ KIND_BOOK_SUMMARY = "book_summary"
 # 一次向量化任务最多处理多少块：一章 8 千字约 20 块，留足余量
 EMBED_BATCH = 64
 
+# 一个向量化任务最多循环几批。超长章（三体2 有 14 万字、350+ 块）要跑好几批，
+# 早期版本只跑一批就标记 done，结果那几章永远补不齐向量。
+MAX_EMBED_LOOPS = 50
+
 
 # --------------------------------------------------------------------------- #
 # 进程池入口（必须是模块级函数，可 pickle）
@@ -130,25 +134,32 @@ async def handle_embed(session: AsyncSession, job: TaskJob) -> None:
             retryable=False,
         )
 
-    missing = (
-        await session.execute(
-            select(Chunk.id, Chunk.text)
-            .outerjoin(ChunkVector, ChunkVector.chunk_id == Chunk.id)
-            .where(Chunk.chapter_id == chapter.id, ChunkVector.chunk_id.is_(None))
-            .order_by(Chunk.idx)
-            .limit(EMBED_BATCH)
-        )
-    ).all()
-    if not missing:
-        return
+    missing_batches = 0
+    while missing_batches < MAX_EMBED_LOOPS:
+        missing = (
+            await session.execute(
+                select(Chunk.id, Chunk.text)
+                .outerjoin(ChunkVector, ChunkVector.chunk_id == Chunk.id)
+                .where(Chunk.chapter_id == chapter.id, ChunkVector.chunk_id.is_(None))
+                .order_by(Chunk.idx)
+                .limit(EMBED_BATCH)
+            )
+        ).all()
+        if not missing:
+            break
 
-    embedded = await embed_provider.embed(spec, [text for _, text in missing])
-    await vector_store.upsert(
-        session,
-        [(chunk_id, vec) for (chunk_id, _), vec in zip(missing, embedded.vectors, strict=True)],
-        model=spec.model,
-    )
-    logger.info("第 %s 章向量化 %d 块（%d tokens）", chapter.idx, len(missing), embedded.tokens)
+        embedded = await embed_provider.embed(spec, [text for _, text in missing])
+        await vector_store.upsert(
+            session,
+            [(chunk_id, vec) for (chunk_id, _), vec in zip(missing, embedded.vectors, strict=True)],
+            model=spec.model,
+        )
+        missing_batches += 1
+        logger.info("第 %s 章向量化 %d 块（%d tokens）", chapter.idx, len(missing), embedded.tokens)
+
+    if missing_batches >= MAX_EMBED_LOOPS:
+        # 理论上不会到这里；真到了就是块太多，交给下一轮任务继续
+        logger.warning("第 %s 章向量化达到循环上限，仍有未完成的块", chapter.idx)
 
 
 # --------------------------------------------------------------------------- #

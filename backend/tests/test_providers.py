@@ -374,6 +374,38 @@ def test_parse_chat_surfaces_reasoning_tokens():
 
 
 # --------------------------------------------------------------------------- #
+# Embedding 分批：条数与字符数都要管
+# --------------------------------------------------------------------------- #
+def test_embed_batches_respect_item_limit():
+    from app.providers import embed as embed_provider
+
+    texts = ["短文本"] * 40
+    batches = embed_provider.make_batches(texts)
+    assert all(len(batch) <= embed_provider.MAX_BATCH_ITEMS for batch in batches)
+    assert sum(len(batch) for batch in batches) == 40
+
+
+def test_embed_batches_respect_char_limit():
+    """一次发 64 个 400 字的块会被上游 400 掉（实测），必须按字符数也切。"""
+    from app.providers import embed as embed_provider
+
+    texts = ["字" * 400] * 32
+    batches = embed_provider.make_batches(texts)
+    for batch in batches:
+        assert sum(len(text) for text in batch) <= embed_provider.MAX_BATCH_CHARS
+    assert sum(len(batch) for batch in batches) == 32
+
+
+def test_embed_batches_keep_single_huge_text_whole():
+    from app.providers import embed as embed_provider
+
+    huge = "字" * (embed_provider.MAX_BATCH_CHARS * 2)
+    batches = embed_provider.make_batches([huge, "短文"])
+    assert batches[0] == [huge], "超长单条自己成一批，不能切碎（切了语义就毁了）"
+    assert sum(len(batch) for batch in batches) == 2
+
+
+# --------------------------------------------------------------------------- #
 # 首启种子（用 image / tts 这两类，避免和上面 llm 用例互相污染）
 # --------------------------------------------------------------------------- #
 async def test_seed_writes_once_and_encrypts(monkeypatch):

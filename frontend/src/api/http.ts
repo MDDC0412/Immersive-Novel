@@ -39,6 +39,15 @@ export function postForm<T>(path: string, form: FormData): Promise<T> {
   return request<T>(path, { method: "POST", body: form });
 }
 
+/** 发 JSON 体（fetch 不认 `json` 选项，必须自己序列化并带 Content-Type）。 */
+export function postJson<T>(path: string, body: unknown): Promise<T> {
+  return request<T>(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
 export function del(path: string): Promise<void> {
   return request<void>(path, { method: "DELETE" });
 }

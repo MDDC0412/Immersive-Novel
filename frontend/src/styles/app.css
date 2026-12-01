@@ -509,6 +509,146 @@
   color: #222;
 }
 
+/* 索引面板 */
+.index-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  font-size: 13px;
+  color: var(--fg-2);
+}
+.ip-title {
+  margin: 0 0 var(--sp-2);
+  font-family: var(--font-serif);
+  font-weight: 400;
+  font-size: 1.1rem;
+  color: var(--fg);
+}
+.ip-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--hair);
+}
+.ip-row b {
+  font-weight: 400;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+.ip-metric {
+  margin-top: var(--sp-2);
+}
+.ip-label {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 5px;
+}
+.ip-label em {
+  font-style: normal;
+  color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
+}
+.ip-bar {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--fg-3) 18%, transparent);
+  overflow: hidden;
+}
+.ip-bar i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width var(--dur-slow, 400ms) var(--ease-out);
+}
+.ip-note {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--fg-3);
+}
+.ip-note.warn {
+  color: var(--accent);
+}
+.ip-jobs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+  font-size: 12px;
+  color: var(--fg-3);
+}
+.ip-jobs .hot {
+  color: var(--accent);
+}
+.ip-failed {
+  margin-top: var(--sp-2);
+}
+.ip-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: var(--sp-2) 0;
+}
+.ip-scope input[type="number"] {
+  width: 64px;
+  padding: 4px 6px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-2) 60%, transparent);
+  color: var(--fg);
+}
+.ip-check {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: var(--sp-2) 0;
+}
+.ip-check em {
+  font-style: normal;
+  color: var(--fg-3);
+  font-size: 12px;
+}
+.ip-check select {
+  padding: 4px 6px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-2) 60%, transparent);
+  color: var(--fg);
+}
+.ip-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-top: var(--sp-3);
+}
+.ip-actions .primary {
+  padding: 8px 18px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+  font-family: var(--font-ui);
+  letter-spacing: 0.1em;
+  cursor: pointer;
+}
+.ip-actions .primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.index-panel hr {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--hair);
+  margin: var(--sp-3) 0 0;
+}
+.index-panel h4 {
+  margin: var(--sp-3) 0 var(--sp-1);
+  font-weight: 400;
+  letter-spacing: 0.1em;
+  color: var(--fg);
+}
+
 /* 句级高亮：只有当前句变色，段内其余句子保持原样 */
 .utt {
   cursor: pointer;

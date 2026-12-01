@@ -1,0 +1,233 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { ElMessage } from "element-plus";
+
+import { booksApi, type Book, type IndexStatus, type Job } from "@/api/books";
+import { useCapabilityStore } from "@/stores/capability";
+
+/**
+ * 索引面板：入库进度 + 入队参数 + 失败重试。
+ *
+ * 设计上的两处取舍：
+ * 1. **进度分四条线**（块 / 向量 / 摘要 / 人物），因为「块做完」不等于「能检索」——
+ *    向量没补齐时语义检索其实是空的，必须让用户看见这个差别。
+ * 2. **摘要默认只跑「前 N 章」**，不是整本：每章一次 LLM 调用，整本跑一本书可能上百次，
+ *    用户要求「别猛造额度」。
+ */
+const props = defineProps<{ book: Book; open: boolean }>();
+const emit = defineEmits<{ close: [] }>();
+
+const capability = useCapabilityStore();
+
+const status = ref<IndexStatus | null>(null);
+const failedJobs = ref<Job[]>([]);
+const loading = ref(false);
+const starting = ref(false);
+
+// 入队参数
+const scope = ref<"all" | "head" | "range">("head");
+const headChapters = ref(10);
+const rangeFrom = ref(1);
+const rangeTo = ref(10);
+const withSummary = ref(true);
+const reasoning = ref<"disabled" | "default" | "high">("disabled");
+
+const llmModel = computed(() => capability.snapshot?.providers?.llm?.detail ?? "");
+const llmReady = computed(() => capability.snapshot?.providers?.llm?.state === "ready");
+const embedReady = computed(() => capability.snapshot?.providers?.embed?.state === "ready");
+
+const busy = computed(() => {
+  const jobs = status.value?.jobs;
+  return Boolean(jobs && (jobs.queued > 0 || jobs.running > 0));
+});
+
+function pct(part: number, total: number): number {
+  if (!total) return 0;
+  return Math.min(100, Math.round((part / total) * 100));
+}
+
+async function refresh() {
+  loading.value = true;
+  try {
+    status.value = await booksApi.indexStatus(props.book.id);
+
+    // 失败列表只保留「还没有被后续成功任务覆盖」的：
+    // 同一个 kind + ref 后来又跑成功了，那条历史失败就不该继续吓人。
+    const all = await booksApi.jobs({ book_id: props.book.id, limit: 300 });
+    const items = all.items ?? [];
+    const latestDone = new Map<string, number>();
+    for (const job of items) {
+      if (job.status !== "done" || job.ref_id == null) continue;
+      const key = `${job.kind}:${job.ref_id}`;
+      latestDone.set(key, Math.max(latestDone.get(key) ?? 0, job.id));
+    }
+    failedJobs.value = items
+      .filter(
+        (job) =>
+          job.status === "failed" &&
+          job.ref_id != null &&
+          (latestDone.get(`${job.kind}:${job.ref_id}`) ?? 0) < job.id,
+      )
+      .slice(0, 5);
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : "读取索引状态失败");
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function start() {
+  const range: { chapter_from: number; chapter_to: number | null } =
+    scope.value === "all"
+      ? { chapter_from: 0, chapter_to: null }
+      : scope.value === "head"
+        ? { chapter_from: 0, chapter_to: Math.max(0, headChapters.value - 1) }
+        : { chapter_from: Math.max(0, rangeFrom.value - 1), chapter_to: Math.max(0, rangeTo.value - 1) };
+
+  starting.value = true;
+  try {
+    const result = await booksApi.startIndex(props.book.id, {
+      ...range,
+      with_summary: withSummary.value && llmReady.value,
+      reasoning: reasoning.value,
+    });
+    ElMessage.success(`已排入 ${result.enqueued} 个任务`);
+    await refresh();
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : "入队失败");
+  } finally {
+    starting.value = false;
+  }
+}
+
+async function retryAll() {
+  for (const job of failedJobs.value) {
+    await booksApi.retryJob(job.id);
+  }
+  ElMessage.success(`已重新排队 ${failedJobs.value.length} 个任务`);
+  await refresh();
+}
+
+let timer: number | undefined;
+watch(
+  () => [props.open, busy.value] as const,
+  ([open, isBusy]) => {
+    window.clearInterval(timer);
+    if (!open) return;
+    void refresh();
+    if (isBusy) {
+      timer = window.setInterval(() => void refresh(), 2500);
+    }
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(() => window.clearInterval(timer));
+</script>
+
+<template>
+  <el-drawer
+    :model-value="open"
+    title="索引与入库"
+    size="440px"
+    @update:model-value="emit('close')"
+  >
+    <div v-if="status" class="index-panel">
+      <h3 class="ip-title">{{ status.title }}</h3>
+
+      <div class="ip-row">
+        <span>章节</span><b>{{ status.chapter_count }}</b>
+      </div>
+      <div class="ip-row">
+        <span>检索块</span><b>{{ status.chunk_count }}</b>
+      </div>
+
+      <div class="ip-metric">
+        <div class="ip-label">
+          <span>向量化</span>
+          <em>{{ status.vector_count }} / {{ status.chunk_count }}</em>
+        </div>
+        <div class="ip-bar"><i :style="{ width: `${pct(status.vector_count, status.chunk_count)}%` }" /></div>
+        <p v-if="status.chunk_count > status.vector_count" class="ip-note warn">
+          还有 {{ status.chunk_count - status.vector_count }} 块没有向量：这段时间语义检索是空的，只能靠关键词。
+        </p>
+      </div>
+
+      <div class="ip-metric">
+        <div class="ip-label">
+          <span>章节摘要</span>
+          <em>{{ status.summary_count }} / {{ status.chapter_count }}</em>
+        </div>
+        <div class="ip-bar"><i :style="{ width: `${pct(status.summary_count, status.chapter_count)}%` }" /></div>
+        <p class="ip-note">
+          只有做过摘要的章才能回答「这本书讲什么」这类全局问题；没做的会退化为原文检索。
+        </p>
+      </div>
+
+      <div class="ip-row">
+        <span>人物</span><b>{{ status.entity_count }}</b>
+      </div>
+      <div class="ip-row">
+        <span>全书梗概</span><b>{{ status.has_book_summary ? "已有" : "没有" }}</b>
+      </div>
+
+      <div class="ip-jobs">
+        <span v-for="(count, name) in status.jobs" :key="name" :class="{ hot: name === 'failed' && count }">
+          {{ name }} {{ count }}
+        </span>
+      </div>
+
+      <div v-if="failedJobs.length" class="ip-failed">
+        <p class="ip-note warn">最近失败：{{ failedJobs[0].error || "原因未知" }}</p>
+        <button class="ghost" @click="retryAll">重试 {{ failedJobs.length }} 个失败任务</button>
+      </div>
+
+      <hr />
+
+      <h4>继续入库</h4>
+      <div class="ip-scope">
+        <label><input v-model="scope" type="radio" value="head" /> 前几章</label>
+        <input v-if="scope === 'head'" v-model.number="headChapters" type="number" min="1" :max="status.chapter_count" />
+        <label><input v-model="scope" type="radio" value="range" /> 指定范围</label>
+        <span v-if="scope === 'range'" class="ip-range">
+          <input v-model.number="rangeFrom" type="number" min="1" :max="status.chapter_count" />
+          –
+          <input v-model.number="rangeTo" type="number" min="1" :max="status.chapter_count" />
+        </span>
+        <label><input v-model="scope" type="radio" value="all" /> 全书</label>
+      </div>
+
+      <label class="ip-check">
+        <input v-model="withSummary" type="checkbox" :disabled="!llmReady" />
+        同时生成章节摘要
+        <em v-if="!llmReady">（未配置 LLM，只能做分块与向量）</em>
+      </label>
+
+      <label class="ip-check">
+        思考强度
+        <select v-model="reasoning">
+          <option value="disabled">压低（默认，最快最省）</option>
+          <option value="default">默认</option>
+          <option value="high">高（更慢更贵）</option>
+        </select>
+      </label>
+      <p class="ip-note">
+        当前模型：<b>{{ llmModel || "未配置" }}</b>。
+        <template v-if="llmModel">
+          它是「混合思考」模型，<b>思考只能压低、压不到 0</b>；
+          实测单章摘要 20–30 秒、约 8.7K tokens，换成非思考模型可降到 9 秒量级。
+        </template>
+      </p>
+
+      <p v-if="!embedReady" class="ip-note warn">未配置 Embedding：只能建关键词索引，语义检索不可用。</p>
+
+      <div class="ip-actions">
+        <button class="primary" :disabled="starting || busy" @click="start">
+          {{ busy ? "正在跑…" : starting ? "入队中…" : "开始 / 继续" }}
+        </button>
+        <span v-if="loading" class="ip-note">读取中…</span>
+      </div>
+    </div>
+    <p v-else class="ip-note">正在读取索引状态…</p>
+  </el-drawer>
+</template>

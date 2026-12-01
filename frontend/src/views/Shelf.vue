@@ -4,6 +4,7 @@ import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 
 import { booksApi, type Book } from "@/api/books";
+import IndexPanel from "@/components/IndexPanel.vue";
 import { useCapabilityStore } from "@/stores/capability";
 
 const router = useRouter();
@@ -19,6 +20,16 @@ const menu = ref<{ book: Book; x: number; y: number } | null>(null);
 const menuStyle = computed(() =>
   menu.value ? { left: `${menu.value.x}px`, top: `${menu.value.y}px` } : {},
 );
+
+/** 索引面板：打开时把这本书带进去。 */
+const indexBook = ref<Book | null>(null);
+const indexOpen = ref(false);
+
+function openIndex(book: Book) {
+  closeMenu();
+  indexBook.value = book;
+  indexOpen.value = true;
+}
 
 const formatsLabel = computed(() => capability.formats.join(" / ") || "txt / md / docx / epub");
 
@@ -204,8 +215,16 @@ onBeforeUnmount(() => {
         @keydown.esc="closeMenu"
       >
         <button type="button" @click="openBook(menu!.book)">打开</button>
+        <button type="button" @click="openIndex(menu!.book)">索引 / 入库…</button>
         <button type="button" class="danger" @click="remove(menu!.book)">删除…</button>
       </div>
     </Teleport>
+
+    <IndexPanel
+      v-if="indexBook"
+      :book="indexBook"
+      :open="indexOpen"
+      @close="indexOpen = false"
+    />
   </div>
 </template>

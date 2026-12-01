@@ -11,7 +11,7 @@ import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
 
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core import paths
@@ -26,6 +26,21 @@ _engine = create_async_engine(
     echo=False,
     pool_pre_ping=True,
 )
+
+
+@event.listens_for(_engine.sync_engine, "connect")
+def _enable_sqlite_foreign_keys(dbapi_connection, connection_record) -> None:
+    """每条连接都打开外键约束。
+
+    `PRAGMA foreign_keys` 是**连接级**开关，不是库级设置：只在建表那条连接上执行，
+    连接池里的其它连接仍然是关的，于是 DDL 里写的 `ON DELETE CASCADE` 全等于没写。
+    删书时索引行留下来就是这个原因（M1/M2 只靠 SQLAlchemy 的 ORM 级联碰巧没出问题）。
+    """
+    del connection_record  # 事件签名要求，这里用不到
+    cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.close()
+
 
 SessionLocal = async_sessionmaker(_engine, class_=AsyncSession, expire_on_commit=False)
 

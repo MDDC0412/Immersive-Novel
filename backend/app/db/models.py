@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -59,6 +59,12 @@ class Book(Base):
     chapter_count: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[str] = mapped_column(String(16), default="ready")
     warnings_json: Mapped[str] = mapped_column(Text, default="[]")
+    # ---- 书目层（M3）：全局模式「不记得是哪本书」时靠它路由 ----
+    book_summary: Mapped[str] = mapped_column(Text, default="")
+    book_summary_vec: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    book_summary_dim: Mapped[int] = mapped_column(Integer, default=0)
+    tags_json: Mapped[str] = mapped_column(Text, default="[]")
+    chunk_strategy: Mapped[str] = mapped_column(String(16), default="recursive")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     chapters: Mapped[list[Chapter]] = relationship(
@@ -126,3 +132,179 @@ class Utterance(Base):
     audio_path: Mapped[str | None] = mapped_column(String(300), nullable=True)
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(16), default="pending")
+
+
+# --------------------------------------------------------------------------- #
+# M3：索引层
+# --------------------------------------------------------------------------- #
+class Chunk(Base):
+    """检索与引用的基本单元。
+
+    `seg_start` / `seg_end` 是**章内段落序号**区间：前端点引用角标时靠它跳到
+    对应段落并高亮。所以分块绝不能跨章，否则区间会错位。
+    """
+
+    __tablename__ = "chunks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    book_id: Mapped[int] = mapped_column(
+        ForeignKey("books.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    chapter_id: Mapped[int] = mapped_column(
+        ForeignKey("chapters.id", ondelete="CASCADE"), nullable=False
+    )
+    idx: Mapped[int] = mapped_column(Integer, nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    seg_start: Mapped[int] = mapped_column(Integer, default=0)
+    seg_end: Mapped[int] = mapped_column(Integer, default=0)
+    char_count: Mapped[int] = mapped_column(Integer, default=0)
+    is_confirmed: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ChunkVector(Base):
+    """块向量。float32 原始字节 + 预存模长，检索时 np.dot 批量算余弦。"""
+
+    __tablename__ = "chunk_vectors"
+
+    chunk_id: Mapped[int] = mapped_column(
+        ForeignKey("chunks.id", ondelete="CASCADE"), primary_key=True
+    )
+    dim: Mapped[int] = mapped_column(Integer, nullable=False)
+    vec: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    norm: Mapped[float] = mapped_column(Float, default=0.0)
+    model: Mapped[str] = mapped_column(String(128), default="")
+    quant: Mapped[str] = mapped_column(String(8), default="f32")
+
+
+class Bm25Term(Base):
+    """倒排表的一格：某个 token 在某块里出现几次。词级与 bigram 共用，靠 kind 区分。"""
+
+    __tablename__ = "bm25_terms"
+
+    token: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8), primary_key=True)
+    chunk_id: Mapped[int] = mapped_column(
+        ForeignKey("chunks.id", ondelete="CASCADE"), primary_key=True
+    )
+    tf: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class Bm25Stat(Base):
+    """块长度（BM25 的归一化分母）。"""
+
+    __tablename__ = "bm25_stats"
+
+    book_id: Mapped[int] = mapped_column(
+        ForeignKey("books.id", ondelete="CASCADE"), primary_key=True
+    )
+    kind: Mapped[str] = mapped_column(String(8), primary_key=True)
+    chunk_id: Mapped[int] = mapped_column(
+        ForeignKey("chunks.id", ondelete="CASCADE"), primary_key=True
+    )
+    length: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Bm25Dict(Base):
+    """文档频率表。"""
+
+    __tablename__ = "bm25_dict"
+
+    token: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8), primary_key=True)
+    df: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class ChapterSummary(Base):
+    """章节摘要层。summary / entities / scenes 由**同一次** LLM 调用产出。"""
+
+    __tablename__ = "chapter_summaries"
+
+    chapter_id: Mapped[int] = mapped_column(
+        ForeignKey("chapters.id", ondelete="CASCADE"), primary_key=True
+    )
+    book_id: Mapped[int] = mapped_column(
+        ForeignKey("books.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    summary: Mapped[str] = mapped_column(Text, default="")
+    entities_json: Mapped[str] = mapped_column(Text, default="{}")
+    scenes_json: Mapped[str] = mapped_column(Text, default="[]")
+    model: Mapped[str] = mapped_column(String(128), default="")
+    tokens_in: Mapped[int] = mapped_column(Integer, default=0)
+    tokens_out: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Entity(Base):
+    """人物 / 组织。source: llm（模型抽取）| rule（规则兜底）。"""
+
+    __tablename__ = "entities"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    book_id: Mapped[int] = mapped_column(
+        ForeignKey("books.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    canonical_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="")
+    first_chapter_id: Mapped[int | None] = mapped_column(
+        ForeignKey("chapters.id", ondelete="SET NULL"), nullable=True
+    )
+    source: Mapped[str] = mapped_column(String(8), default="llm")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class EntityAlias(Base):
+    """别名。查询期「韩兄 → 韩立」的展开就查这张表，索引期不动分词。"""
+
+    __tablename__ = "entity_aliases"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    entity_id: Mapped[int] = mapped_column(
+        ForeignKey("entities.id", ondelete="CASCADE"), nullable=False
+    )
+    book_id: Mapped[int] = mapped_column(
+        ForeignKey("books.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    alias: Mapped[str] = mapped_column(String(120), nullable=False)
+
+
+class TaskJob(Base):
+    """后台任务。status: queued|running|done|failed|canceled。"""
+
+    __tablename__ = "task_jobs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    book_id: Mapped[int | None] = mapped_column(
+        ForeignKey("books.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    ref_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    priority: Mapped[int] = mapped_column(Integer, default=2)
+    status: Mapped[str] = mapped_column(String(12), default="queued")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=3)
+    payload_json: Mapped[str] = mapped_column(Text, default="{}")
+    error: Mapped[str] = mapped_column(Text, default="")
+    retryable: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ReadingProgress(Base):
+    """阅读/收听进度。陪读模式的剧透边界就是它：只召回 chapter_idx <= 这里的章。"""
+
+    __tablename__ = "reading_progress"
+
+    book_id: Mapped[int] = mapped_column(
+        ForeignKey("books.id", ondelete="CASCADE"), primary_key=True
+    )
+    chapter_id: Mapped[int | None] = mapped_column(
+        ForeignKey("chapters.id", ondelete="SET NULL"), nullable=True
+    )
+    chapter_idx: Mapped[int] = mapped_column(Integer, default=0)
+    seg_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    utterance_idx: Mapped[int] = mapped_column(Integer, default=0)
+    mode: Mapped[str] = mapped_column(String(8), default="text")
+    audio_ms: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

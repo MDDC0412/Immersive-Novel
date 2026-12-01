@@ -21,15 +21,15 @@ const props = defineProps<{
   status: ImageStatus | null;
   provider: ImageProvider | null;
   loading: boolean;
-  bgEnabled: boolean;
   imageOnly: boolean;
+  veil: number;
 }>();
 
 const emit = defineEmits<{
   close: [];
   refresh: [];
-  "toggle-bg": [];
   "toggle-image-only": [];
+  "update:veil": [value: number];
 }>();
 const router = useRouter();
 
@@ -191,21 +191,28 @@ async function exportZip() {
         第 {{ chapterIdx + 1 }} 章《{{ chapterTitle }}》有 {{ scenes.length }} 个场景
       </p>
       <div class="row-between bg-row">
-        <span class="muted small">钩子出现时用插图当背景（正文主题不变）</span>
-        <button class="ghost-btn" :class="{ on: bgEnabled }" @click="emit('toggle-bg')">
-          {{ bgEnabled ? "已开启" : "已关闭" }}
-        </button>
-      </div>
-      <div class="row-between bg-row">
-        <span class="muted small">仅图片背景：一直保留，直到下一个钩子换图</span>
+        <span class="muted small">仅图片背景：打开后才用插图当背景，直到下一个钩子换图</span>
         <button
           class="ghost-btn"
           :class="{ on: imageOnly }"
-          :disabled="!bgEnabled"
           @click="emit('toggle-image-only')"
         >
           {{ imageOnly ? "已开启" : "已关闭" }}
         </button>
+      </div>
+      <div class="veil-row">
+        <div class="row-between">
+          <span class="muted small">背景蒙版：越大图越淡、正文越清楚</span>
+          <span class="muted small">{{ veil }}%</span>
+        </div>
+        <input
+          :value="veil"
+          type="range"
+          min="0"
+          max="100"
+          step="2"
+          @input="emit('update:veil', Number(($event.target as HTMLInputElement).value))"
+        />
       </div>
     </section>
 
@@ -495,6 +502,13 @@ async function exportZip() {
 .bg-row {
   margin-top: var(--sp-2);
   margin-bottom: 0;
+}
+.veil-row {
+  margin-top: var(--sp-2);
+}
+.veil-row input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent-2);
 }
 .primary {
   border-color: var(--accent-2);

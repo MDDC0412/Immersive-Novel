@@ -1625,28 +1625,19 @@ button:disabled {
   white-space: nowrap;
 }
 
-/* =============== 插图背景：钩子出现时淡化悬浮 UI =============== */
-/* 只在图片当背景的那段时间里把顶栏和播放条压暗；鼠标移上去恢复，保持可操作 */
+/* =============== 插图背景：仅图片背景模式下淡化悬浮 UI =============== */
 .reader-head,
 .player {
   transition: opacity var(--dur-mid) var(--ease-out);
 }
-.reader.scene-active .reader-head,
-.reader.scene-active .player {
-  opacity: 0.32;
+/* 平时压到很淡（还能看见轮廓），鼠标移上去恢复可操作 */
+.reader.scene-visible .reader-head,
+.reader.scene-visible .player {
+  opacity: 0.16;
 }
-.reader.scene-active .reader-head:hover,
-.reader.scene-active .player:hover {
-  opacity: 1;
-}
-/* 「仅图片背景」：平时把 UI 全部淡出，只留图片与正文；鼠标移到屏幕上方/下方再唤回 */
-.reader.image-only .reader-head,
-.reader.image-only .player {
-  opacity: 0;
-}
-.reader.image-only .reader-head:hover,
-.reader.image-only .player:hover,
-.reader.image-only .reader-head:focus-within,
-.reader.image-only .player:focus-within {
+.reader.scene-visible .reader-head:hover,
+.reader.scene-visible .player:hover,
+.reader.scene-visible .reader-head:focus-within,
+.reader.scene-visible .player:focus-within {
   opacity: 1;
 }

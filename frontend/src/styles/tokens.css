@@ -70,14 +70,14 @@
   --glass: rgba(242, 236, 225, 0.72);
   --shadow: 0 -14px 30px -22px rgba(90, 70, 45, 0.5);
 
-  /* 插图层：钩子出现时铺满，用「纸色蒙版」压住图，保证深色正文仍看得清 */
+  /* 插图层蒙版：基础色接近不透明，强度由用户用「背景蒙版」滑杆缩放（0–100%） */
   --scene-opacity: 1;
   --scene-blend: normal;
   --scene-scrim: linear-gradient(
     180deg,
-    rgba(242, 236, 225, 0.86) 0%,
-    rgba(242, 236, 225, 0.72) 42%,
-    rgba(242, 236, 225, 0.86) 100%
+    rgba(242, 236, 225, 1) 0%,
+    rgba(242, 236, 225, 0.94) 45%,
+    rgba(242, 236, 225, 1) 100%
   );
   --font-body: var(--font-serif);
   --fs-body: var(--fs-body-read);

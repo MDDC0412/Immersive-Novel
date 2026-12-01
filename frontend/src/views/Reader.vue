@@ -33,11 +33,12 @@ const scenesOpen = ref(false);
 const scenes = ref<SceneOut[]>([]);
 const sceneProvider = ref<ImageProvider | null>(null);
 const imageStatus = ref<ImageStatus | null>(null);
-const bgEnabled = ref(localStorage.getItem("novel:scene-bg") !== "0");
-/** 「仅图片背景」：图片一直留着，直到下一个钩子换图。 */
+/** 「仅图片背景」：打开后图片一直留着，直到下一个钩子换图。 */
 const imageOnly = ref(localStorage.getItem("novel:image-only") === "1");
-/** 当前是否处在「钩子」里（场景区间内），用来决定是否淡化悬浮 UI。 */
-const sceneActive = ref(false);
+/** 背景蒙版强度 0–100：越大图越淡、正文越清楚。 */
+const sceneVeil = ref(Number(localStorage.getItem("novel:scene-veil") ?? "70"));
+/** 真的有一张图当背景时才淡化悬浮 UI（没有图的章节保持原样）。 */
+const sceneVisible = ref(false);
 const skin = ref<"read" | "play">("read");
 const fontSize = ref(19);
 const loading = ref(false);
@@ -101,14 +102,14 @@ watch(
   },
 );
 
-function toggleBackground() {
-  bgEnabled.value = !bgEnabled.value;
-  localStorage.setItem("novel:scene-bg", bgEnabled.value ? "1" : "0");
-}
-
 function toggleImageOnly() {
   imageOnly.value = !imageOnly.value;
   localStorage.setItem("novel:image-only", imageOnly.value ? "1" : "0");
+}
+
+function setSceneVeil(value: number) {
+  sceneVeil.value = Math.min(100, Math.max(0, Math.round(value)));
+  localStorage.setItem("novel:scene-veil", String(sceneVeil.value));
 }
 
 /** 点引用角标：跳到那一段并闪一下，让「答案出自哪里」看得见。 */
@@ -277,12 +278,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="reader" :class="{ 'scene-active': sceneActive, 'image-only': imageOnly }">
+  <div class="reader" :class="{ 'scene-visible': sceneVisible }">
     <SceneBackground
       :scenes="scenes"
-      :enabled="bgEnabled"
       :image-only="imageOnly"
-      @active="sceneActive = $event"
+      :veil="sceneVeil"
+      @visible="sceneVisible = $event"
     />
 
     <header class="reader-head">
@@ -421,10 +422,10 @@ onBeforeUnmount(() => {
         :status="imageStatus"
         :provider="sceneProvider"
         :loading="loading"
-        :bg-enabled="bgEnabled"
         :image-only="imageOnly"
-        @toggle-bg="toggleBackground"
+        :veil="sceneVeil"
         @toggle-image-only="toggleImageOnly"
+        @update:veil="setSceneVeil"
         @refresh="() => current && loadScenes(current.idx)"
       />
     </el-drawer>

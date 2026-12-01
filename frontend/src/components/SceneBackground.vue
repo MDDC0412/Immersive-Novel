@@ -5,34 +5,34 @@ import type { SceneOut } from "@/api/images";
 import { useActiveScene } from "@/composables/useActiveScene";
 
 /**
- * 插图背景层（设计 §8.2）。
+ * 插图背景层（设计 §8.2，2026-12-01 晚按用户口径再改）。
  *
- * 规则（2026-12-01 按用户口径调整）：
- * - 「钩子」= 当前可视段落落在某个场景的 [seg_start, seg_end] 区间里；
- *   钩子出现时图片直接当背景，钩子结束后回到正常背景。
- * - 「仅图片背景」打开后，图片一直留着（用最近一个已触发的场景），
- *   直到下一个钩子换了新图；新图没就绪时保持上一张，不闪黑。
- * - 图片不跟白天/黑夜主题联动：主题只决定蒙版颜色，正文照旧用当前主题。
- * - 不做任何放大/推拉动画（用户明确不要）。
+ * 规则：
+ * - **默认不出图**：普通阅读/播放就是原来的背景。
+ * - 只有打开「仅图片背景」才显示图，并把悬浮 UI 淡化。
+ * - 显示的是「最近一个已触发的钩子（场景）」的图；下一个钩子到了就换图，
+ *   新图还没就绪时保持上一张，不闪黑。
+ * - 图片静止铺满，不做任何放大/推拉；蒙版强度由用户调（veil 0–100）。
+ * - 正文始终用当前白天/黑夜主题，图片不改变文字配色。
  */
 const props = defineProps<{
   scenes: SceneOut[];
-  enabled: boolean;
   imageOnly: boolean;
+  /** 蒙版强度 0–100：越大图越淡、正文越清楚。 */
+  veil: number;
 }>();
 
-const emit = defineEmits<{ active: [visible: boolean] }>();
+const emit = defineEmits<{ visible: [value: boolean] }>();
 
 const { activeSeg } = useActiveScene();
 
 const layers = ref<[string, string]>(["", ""]);
 const top = ref(0);
 const currentId = ref<number | null>(null);
-const hasImage = computed(() => layers.value[0] !== "" || layers.value[1] !== "");
 
-/** 已经开始的最近一幕；还没进入第一幕时为 null。 */
+/** 已经开始的最近一幕（「仅图片背景」用它，所以图片会一直留着）。 */
 const started = computed<SceneOut | null>(() => {
-  if (!props.enabled || !props.scenes.length) return null;
+  if (!props.scenes.length) return null;
   let hit: SceneOut | null = null;
   for (const scene of props.scenes) {
     if (scene.seg_start <= activeSeg.value) hit = scene;
@@ -41,21 +41,7 @@ const started = computed<SceneOut | null>(() => {
   return hit;
 });
 
-/** 当前段落是否还在这一幕的区间里（离开 = 钩子结束）。 */
-const inHook = computed(() => {
-  const scene = started.value;
-  if (scene === null) return false;
-  return activeSeg.value <= scene.seg_end;
-});
-
-/** 该不该显示图：正常模式只在钩子内；仅图片背景模式一直保留。 */
-const shown = computed(() => {
-  if (!props.enabled) return false;
-  return props.imageOnly ? started.value !== null : inHook.value;
-});
-
-/** 钩子/保留模式下要展示的那一幕。 */
-const target = computed<SceneOut | null>(() => (shown.value ? started.value : null));
+const shown = computed(() => props.imageOnly && started.value !== null);
 
 function preload(url: string): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -72,7 +58,7 @@ async function swap(scene: SceneOut | null) {
   try {
     await preload(url);
   } catch {
-    return; // 图坏了就留着上一张，不打扰阅读
+    return; // 图坏了就留着上一张
   }
   const next = top.value === 0 ? 1 : 0;
   layers.value[next] = url;
@@ -83,21 +69,21 @@ async function swap(scene: SceneOut | null) {
 }
 
 watch(
-  () => [target.value?.id, target.value?.image_url, props.enabled, props.imageOnly] as const,
-  () => void swap(target.value),
+  () => [started.value?.id, started.value?.image_url, props.imageOnly] as const,
+  () => void swap(started.value),
   { immediate: true },
 );
 
-// 交给阅读器决定「淡化 UI」的时机
-watch(shown, (value) => emit("active", value), { immediate: true });
+// 真的有一张图铺上去了才通知阅读器淡化 UI
+watch(
+  () => shown.value && currentId.value !== null,
+  (value) => emit("visible", value),
+  { immediate: true },
+);
 </script>
 
 <template>
-  <div
-    class="scene-layer"
-    :class="{ on: shown, empty: !hasImage, only: imageOnly }"
-    aria-hidden="true"
-  >
+  <div class="scene-layer" :class="{ on: shown }" aria-hidden="true">
     <img
       v-for="(src, index) in layers"
       :key="index"
@@ -108,12 +94,11 @@ watch(shown, (value) => emit("active", value), { immediate: true });
       decoding="async"
       draggable="false"
     />
-    <div class="scrim"></div>
+    <div class="scrim" :style="{ opacity: Math.min(100, Math.max(0, veil)) / 100 }"></div>
   </div>
 </template>
 
 <style scoped>
-/* 背景层不吃事件：正文照样能选、能滚、能点引用角标 */
 .scene-layer {
   position: fixed;
   inset: 0;
@@ -121,20 +106,11 @@ watch(shown, (value) => emit("active", value), { immediate: true });
   overflow: hidden;
   pointer-events: none;
   background: var(--bg);
-  mix-blend-mode: var(--scene-blend);
   opacity: 0;
   transition: opacity var(--dur-slow) var(--ease-out);
 }
 .scene-layer.on {
   opacity: 1;
-}
-.scene-layer.empty {
-  background: transparent;
-}
-:global([data-skin="play"]) .scene-layer.empty {
-  background:
-    radial-gradient(70% 50% at 70% 12%, rgba(214, 176, 114, 0.18), transparent 60%),
-    linear-gradient(180deg, #0a1420 0%, #122234 45%, #070a0d 100%);
 }
 
 .shot {
@@ -145,14 +121,14 @@ watch(shown, (value) => emit("active", value), { immediate: true });
   object-fit: cover;
   opacity: 0;
   transition: opacity var(--dur-slow) var(--ease-out);
-  filter: saturate(0.94) contrast(1.02);
+  filter: saturate(0.96) contrast(1.02);
   user-select: none;
-  /* 不要任何放大/推拉：图片静止铺满即可 */
 }
 .shot.show {
-  opacity: var(--scene-opacity);
+  opacity: 1;
 }
 
+/* 蒙版颜色随白天/黑夜主题走；强度由用户用 veil 调 */
 .scrim {
   position: absolute;
   inset: 0;

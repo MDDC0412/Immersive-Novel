@@ -136,6 +136,7 @@ data/         运行时数据（gitignore）
 | Vite | 构建工具 | MIT | https://github.com/vitejs/vite |
 | Pinia | 状态管理 | MIT | https://github.com/vuejs/pinia |
 | Element Plus | 组件库 | MIT | https://github.com/element-plus/element-plus |
+| @element-plus/icons-vue | 界面图标（线性图标集） | MIT | https://github.com/element-plus/element-plus-icons |
 
 字体（拟采用，待最终确认）：
 

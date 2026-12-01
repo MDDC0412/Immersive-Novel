@@ -95,9 +95,7 @@ async def test_force_enqueue_bypasses_idempotency():
     queue = JobQueue(SessionLocal)
     async with SessionLocal() as session:
         first = await queue.enqueue(session, "unit-force", ref_id=888001)
-        await session.execute(
-            update(TaskJob).where(TaskJob.id == first.id).values(status="done")
-        )
+        await session.execute(update(TaskJob).where(TaskJob.id == first.id).values(status="done"))
         await session.commit()
 
         reused = await queue.enqueue(session, "unit-force", ref_id=888001)

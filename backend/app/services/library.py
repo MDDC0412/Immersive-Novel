@@ -12,7 +12,7 @@ import logging
 from pathlib import Path
 from uuid import uuid4
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import paths
@@ -68,11 +68,12 @@ async def create_book(session: AsyncSession, *, filename: str, content: bytes) -
 
     try:
         parsed = await run_cpu(parse_file, target, filename)
-        chapters = split_chapters(parsed.text, hint=_hint_for(parsed.format))
+        # 切章也是 CPU 活（13M 字的书要几秒），必须进进程池，不能堵事件循环（AGENTS.md §2.2）
+        chapters = await run_cpu(_split_chapters_cpu, parsed.text, _hint_for(parsed.format))
         if not chapters:
             raise AppError(ErrorCode.PARSE_FAILED, "解析后没有得到任何正文", status_code=400)
 
-        raw = await run_cpu(_build_rows, parsed.text, chapters, parsed.format)
+        raw = await run_cpu(_build_rows, chapters)
         book = Book(
             title=parsed.title,
             source_format=parsed.format,
@@ -86,32 +87,7 @@ async def create_book(session: AsyncSession, *, filename: str, content: bytes) -
         session.add(book)
         await session.flush()  # 拿到 book.id
 
-        for idx, (title, source, char_start, char_end, char_count, segs) in enumerate(raw):
-            chapter = Chapter(
-                book_id=book.id,
-                idx=idx,
-                title=title,
-                char_start=char_start,
-                char_end=char_end,
-                char_count=char_count,
-                split_source=source,
-            )
-            session.add(chapter)
-            await session.flush()
-            session.add_all(
-                [
-                    Segment(
-                        book_id=book.id,
-                        chapter_id=chapter.id,
-                        idx=seg.idx,
-                        text=seg.text,
-                        char_offset=seg.char_offset,
-                        kind=seg.kind,
-                    )
-                    for seg in segs
-                ]
-            )
-
+        await _insert_chapters_and_segments(session, book.id, raw)
         await session.commit()
         await session.refresh(book)
         return book
@@ -121,8 +97,22 @@ async def create_book(session: AsyncSession, *, filename: str, content: bytes) -
         raise
 
 
-def _build_rows(text: str, chapters, fmt: str):
-    """纯函数，跑在进程池里：只做切分段，不碰数据库。"""
+def _split_chapters_cpu(text: str, hint: str):
+    """进程池入口：`split_chapters` 是关键字参数，包一层才能被 run_cpu 调用。"""
+    return split_chapters(text, hint=hint)
+
+
+# 段落实在太多（1300 万人的书约 30 万段），逐条 ORM add 慢到不可接受，
+# 改成 executemany 批量插入，每 5000 行提交一次。
+_SEGMENT_BATCH = 5000
+
+
+def _build_rows(chapters):
+    """纯函数，跑在进程池里：只做切分段，不碰数据库。
+
+    返回**纯元组**而不是 Segment 对象：30 万个 dataclass 跨进程 pickle 的开销
+    比切分本身还大（实测剑来 37.8MB 上传 64s，大头就在这里）。
+    """
     rows = []
     for chapter in chapters:
         segs = split_segments(chapter.text)
@@ -133,10 +123,44 @@ def _build_rows(text: str, chapters, fmt: str):
                 chapter.char_start,
                 chapter.char_end,
                 chapter_char_count(segs),
-                segs,
+                [(seg.idx, seg.text, seg.char_offset, seg.kind) for seg in segs],
             )
         )
     return rows
+
+
+async def _insert_chapters_and_segments(session: AsyncSession, book_id: int, raw) -> None:
+    """批量写入章节与段落。一次 commit 由调用方做。"""
+    buffer: list[dict] = []
+    for idx, (title, source, char_start, char_end, char_count, segs) in enumerate(raw):
+        chapter = Chapter(
+            book_id=book_id,
+            idx=idx,
+            title=title,
+            char_start=char_start,
+            char_end=char_end,
+            char_count=char_count,
+            split_source=source,
+        )
+        session.add(chapter)
+        await session.flush()  # 拿到 chapter.id
+
+        buffer.extend(
+            {
+                "book_id": book_id,
+                "chapter_id": chapter.id,
+                "idx": seg_idx,
+                "text": seg_text,
+                "char_offset": seg_offset,
+                "kind": seg_kind,
+            }
+            for seg_idx, seg_text, seg_offset, seg_kind in segs
+        )
+        if len(buffer) >= _SEGMENT_BATCH:
+            await session.execute(insert(Segment), buffer)
+            buffer.clear()
+    if buffer:
+        await session.execute(insert(Segment), buffer)
 
 
 async def list_books(session: AsyncSession) -> list[Book]:
@@ -215,34 +239,9 @@ async def rebuild_chapters(
     await session.execute(delete(Chapter).where(Chapter.book_id == book_id))
     await session.flush()
 
-    rows = await run_cpu(_build_rows, parsed.text, chapters, parsed.format)
-    total = 0
-    for idx, (title, _source, char_start, char_end, char_count, segs) in enumerate(rows):
-        chapter = Chapter(
-            book_id=book_id,
-            idx=idx,
-            title=title,
-            char_start=char_start,
-            char_end=char_end,
-            char_count=char_count,
-            split_source="manual",
-        )
-        session.add(chapter)
-        await session.flush()
-        session.add_all(
-            [
-                Segment(
-                    book_id=book_id,
-                    chapter_id=chapter.id,
-                    idx=seg.idx,
-                    text=seg.text,
-                    char_offset=seg.char_offset,
-                    kind=seg.kind,
-                )
-                for seg in segs
-            ]
-        )
-        total += char_count
+    rows = await run_cpu(_build_rows, chapters)
+    await _insert_chapters_and_segments(session, book_id, rows)
+    total = sum(item[4] for item in rows)
 
     book.chapter_count = len(rows)
     book.total_chars = total

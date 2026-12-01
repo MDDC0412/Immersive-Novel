@@ -1,0 +1,178 @@
+<script setup lang="ts">
+import { computed, ref, watch } from "vue";
+import { ElMessage } from "element-plus";
+
+import { providersApi, type Provider, type ProviderIn, type ProviderUpdate } from "@/api/providers";
+
+/**
+ * 供应商表单（新建 / 编辑）。
+ *
+ * 两条界面规则：
+ * 1. **密钥只写不读**：编辑时输入框永远为空，占位提示「已保存（sk-3****aMKG）」；
+ *    不填 = 不改，填了才覆盖。这是接口的约定，也是防止密钥在页面上被看走样。
+ * 2. **能力上限能识别就自动填**：点「拉模型」后，若网关自报了上下文/最大输出就写进表单；
+ *    没自报就留空，提示需要手填——绝不猜数字。
+ */
+const props = defineProps<{ open: boolean; kind: string; editing: Provider | null }>();
+const emit = defineEmits<{ close: []; saved: [] }>();
+
+const PROTOCOLS: Record<string, string[]> = {
+  llm: ["openai"],
+  embed: ["openai"],
+  rerank: ["openai", "siliconflow", "cohere", "dashscope"],
+  tts: ["openai"],
+  image: ["openai"],
+};
+
+const KIND_LABEL: Record<string, string> = {
+  llm: "对话模型（LLM）",
+  embed: "向量化（Embedding）",
+  rerank: "重排（Rerank）",
+  tts: "语音合成（TTS）",
+  image: "图像生成",
+};
+
+const form = ref<ProviderIn>({ kind: "llm", name: "", protocol: "openai", base_url: "", model: "" });
+const apiKey = ref("");
+const models = ref<string[]>([]);
+const limitsDetected = ref<boolean | null>(null);
+const loadingModels = ref(false);
+const saving = ref(false);
+
+const isEdit = computed(() => props.editing !== null);
+const protocols = computed(() => PROTOCOLS[props.kind] ?? ["openai"]);
+
+watch(
+  () => [props.open, props.editing, props.kind] as const,
+  ([open, editing, kind]) => {
+    if (!open) return;
+    apiKey.value = "";
+    models.value = [];
+    limitsDetected.value = null;
+    form.value = editing
+      ? {
+          kind: kind as ProviderIn["kind"],
+          name: editing.name,
+          protocol: editing.protocol,
+          base_url: editing.base_url,
+          model: editing.model,
+          context_window: editing.context_window ?? undefined,
+          max_output_tokens: editing.max_output_tokens ?? undefined,
+          is_default: editing.is_default,
+        }
+      : { kind: kind as ProviderIn["kind"], name: "", protocol: "openai", base_url: "", model: "" };
+  },
+  { immediate: true },
+);
+
+async function fetchModels() {
+  if (!props.editing) {
+    ElMessage.info("先保存一次，再来拉模型列表");
+    return;
+  }
+  loadingModels.value = true;
+  try {
+    const result = await providersApi.models(props.editing.id);
+    models.value = (result.models ?? []).map((item) => item.id);
+    limitsDetected.value = result.limits_detected;
+    const hit = (result.models ?? []).find((item) => item.id === form.value.model);
+    if (hit?.context_window) form.value.context_window = hit.context_window;
+    if (hit?.max_output_tokens) form.value.max_output_tokens = hit.max_output_tokens;
+    ElMessage.success(`拿到 ${models.value.length} 个模型`);
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : "拉取模型列表失败");
+  } finally {
+    loadingModels.value = false;
+  }
+}
+
+async function save() {
+  saving.value = true;
+  try {
+    if (props.editing) {
+      const patch: ProviderUpdate = {
+        name: form.value.name,
+        protocol: form.value.protocol,
+        base_url: form.value.base_url,
+        model: form.value.model,
+        context_window: form.value.context_window ?? null,
+        max_output_tokens: form.value.max_output_tokens ?? null,
+      };
+      // 不填 = 不改密钥；填了才提交
+      if (apiKey.value) patch.api_key = apiKey.value;
+      await providersApi.update(props.editing.id, patch);
+    } else {
+      await providersApi.create({ ...form.value, api_key: apiKey.value });
+    }
+    ElMessage.success(isEdit.value ? "已保存" : "已添加");
+    emit("saved");
+    emit("close");
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : "保存失败");
+  } finally {
+    saving.value = false;
+  }
+}
+</script>
+
+<template>
+  <el-drawer :model-value="open" :title="isEdit ? '编辑供应商' : `新增${KIND_LABEL[kind]}`" size="460px" @update:model-value="emit('close')">
+    <div class="pv-form">
+      <label>名称<input v-model="form.name" placeholder="随便起，便于区分" /></label>
+
+      <label v-if="protocols.length > 1">
+        协议
+        <select v-model="form.protocol">
+          <option v-for="item in protocols" :key="item" :value="item">{{ item }}</option>
+        </select>
+      </label>
+
+      <label>
+        base_url
+        <input v-model="form.base_url" placeholder="https://网关/v1" />
+      </label>
+
+      <label>
+        模型
+        <input v-model="form.model" :list="`models-${kind}`" placeholder="模型名" />
+        <datalist :id="`models-${kind}`">
+          <option v-for="item in models" :key="item" :value="item" />
+        </datalist>
+      </label>
+
+      <p class="pv-hint">
+        <button class="ghost" :disabled="loadingModels || !isEdit" @click="fetchModels">
+          {{ loadingModels ? "拉取中…" : "拉模型列表" }}
+        </button>
+        <span v-if="limitsDetected === false">网关没自报能力上限，下面两项请手动填。</span>
+        <span v-else-if="limitsDetected">已自动填入识别到的作用域 / 输出上限。</span>
+      </p>
+
+      <label>
+        最大上下文
+        <input v-model.number="form.context_window" type="number" min="1" placeholder="留空 = 未知" />
+      </label>
+      <label>
+        最大输出
+        <input v-model.number="form.max_output_tokens" type="number" min="1" placeholder="留空 = 未知" />
+      </label>
+
+      <label>
+        API Key
+        <input
+          v-model="apiKey"
+          type="password"
+          autocomplete="new-password"
+          :placeholder="isEdit ? `已保存（${editing?.api_key_masked}），留空不改` : '本地服务可留空'"
+        />
+      </label>
+
+      <p class="pv-hint">密钥只写不读：这里永远不会显示明文，接口也只回打码值。</p>
+
+      <div class="pv-actions">
+        <button class="primary" :disabled="saving" @click="save">{{ saving ? "保存中…" : "保存" }}</button>
+        <button class="ghost" @click="emit('close')">取消</button>
+      </div>
+    </div>
+  </el-drawer>
+</template>

@@ -10,6 +10,7 @@ const router = createRouter({
       component: () => import("@/views/Reader.vue"),
       props: (route) => ({ bookId: Number(route.params.bookId) }),
     },
+    { path: "/providers", name: "providers", component: () => import("@/views/Providers.vue") },
   ],
 });
 

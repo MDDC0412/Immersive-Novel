@@ -649,6 +649,139 @@
   color: var(--fg);
 }
 
+/* 供应商配置页 */
+.providers {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: var(--sp-6) var(--sp-5) var(--sp-9, 64px);
+}
+.pv-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  min-height: 120px;
+}
+.pv-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--hair);
+  padding-bottom: var(--sp-2);
+}
+.pv-group-head h2 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-weight: 400;
+  font-size: 1.1rem;
+  letter-spacing: 0.08em;
+}
+.pv-state {
+  margin-left: var(--sp-2);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.12em;
+  color: var(--fg-3);
+}
+.pv-state.ready {
+  color: var(--accent-2);
+}
+.pv-state.degraded,
+.pv-state.missing {
+  color: var(--accent);
+}
+.pv-card {
+  margin-top: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-2) 55%, transparent);
+}
+.pv-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: 4px;
+}
+.pv-default {
+  font-size: var(--fs-micro);
+  letter-spacing: 0.12em;
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: var(--radius-pill);
+  padding: 1px 8px;
+}
+.pv-line {
+  margin: 2px 0;
+  font-size: 12px;
+  color: var(--fg-3);
+  word-break: break-all;
+}
+.pv-line.warn {
+  color: var(--accent);
+}
+.pv-card-actions {
+  display: flex;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+}
+.pv-card-actions .danger {
+  color: var(--accent);
+}
+.pv-empty {
+  margin: var(--sp-2) 0 0;
+  font-size: 12px;
+  color: var(--fg-3);
+}
+.pv-hint {
+  margin: var(--sp-1) 0 var(--sp-2);
+  font-size: 12px;
+  color: var(--fg-3);
+  line-height: 1.7;
+}
+/* 供应商表单 */
+.pv-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  font-size: 13px;
+  color: var(--fg-2);
+}
+.pv-form label {
+  display: grid;
+  gap: 5px;
+}
+.pv-form input,
+.pv-form select {
+  padding: 7px 9px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-2) 60%, transparent);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+.pv-form input:focus,
+.pv-form select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.pv-actions {
+  display: flex;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+}
+.pv-actions .primary {
+  padding: 8px 18px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+  cursor: pointer;
+}
+.pv-actions .primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* 句级高亮：只有当前句变色，段内其余句子保持原样 */
 .utt {
   cursor: pointer;

@@ -143,7 +143,7 @@ onBeforeUnmount(() => {
         <p class="sub">支持 {{ formatsLabel }}；上传后自动切章，可随时修正。</p>
       </div>
 
-      <div class="caps">
+      <div class="caps" @click="router.push({ name: 'providers' })" title="点此配置模型供应商">
         <span
           v-for="(state, name) in capability.snapshot?.providers ?? {}"
           :key="name"

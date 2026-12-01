@@ -33,7 +33,13 @@ export interface paths {
         get: operations["get_book_api_books__book_id__get"];
         put?: never;
         post?: never;
-        /** Delete Book */
+        /**
+         * Delete Book
+         * @description 删书：一次调用清干净，随后在后台把空出来的磁盘空间还回去。
+         *
+         *     VACUUM 不在这个请求里同步跑——它要重写整个文件，书库大时会「点删除转圈十几秒」。
+         *     排成后台任务，接口立刻返回，压缩紧跟着执行。
+         */
         delete: operations["delete_book_api_books__book_id__delete"];
         options?: never;
         head?: never;
@@ -343,6 +349,84 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Search */
+        post: operations["search_api_search_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Chats */
+        get: operations["list_chats_api_chats_get"];
+        put?: never;
+        /** Create Chat */
+        post: operations["create_chat_api_chats_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chats/{chat_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Chat */
+        get: operations["get_chat_api_chats__chat_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Chat */
+        delete: operations["delete_chat_api_chats__chat_id__delete"];
+        options?: never;
+        head?: never;
+        /** Patch Chat */
+        patch: operations["patch_chat_api_chats__chat_id__patch"];
+        trace?: never;
+    };
+    "/api/chats/{chat_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Messages */
+        get: operations["list_messages_api_chats__chat_id__messages_get"];
+        put?: never;
+        /**
+         * Ask
+         * @description 流式提问。返回 SSE：started → step* → retrieval → delta* → citations → done。
+         *
+         *     SSE 生成器活得比请求依赖更长，所以这里**不复用请求级 session**，
+         *     而是自己开一个（与 RAG 项目同样的处理）。
+         */
+        post: operations["ask_api_chats__chat_id__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/capability": {
         parameters: {
             query?: never;
@@ -404,6 +488,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AskIn */
+        AskIn: {
+            /** Question */
+            question: string;
+        };
         /** AuthInfo */
         AuthInfo: {
             /** Enabled */
@@ -493,6 +582,93 @@ export interface components {
             char_count: number;
             /** Split Source */
             split_source: string;
+        };
+        /** ChatIn */
+        ChatIn: {
+            /** Book Id */
+            book_id?: number | null;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /**
+             * Mode
+             * @default companion
+             * @enum {string}
+             */
+            mode: "companion" | "analysis";
+            /**
+             * Mem Mode
+             * @default recent
+             * @enum {string}
+             */
+            mem_mode: "recent" | "tokens";
+            /**
+             * Mem Size
+             * @default 6
+             */
+            mem_size: number;
+        };
+        /** ChatOut */
+        ChatOut: {
+            /** Id */
+            id: number;
+            /** Book Id */
+            book_id?: number | null;
+            /**
+             * Book Title
+             * @default
+             */
+            book_title: string;
+            /** Title */
+            title: string;
+            /** Mode */
+            mode: string;
+            /** Mem Mode */
+            mem_mode: string;
+            /** Mem Size */
+            mem_size: number;
+            /** Created At */
+            created_at: string | null;
+            /** Updated At */
+            updated_at: string | null;
+        };
+        /** ChatPatch */
+        ChatPatch: {
+            /** Title */
+            title?: string | null;
+            /** Mode */
+            mode?: ("companion" | "analysis") | null;
+            /** Mem Mode */
+            mem_mode?: ("recent" | "tokens") | null;
+            /** Mem Size */
+            mem_size?: number | null;
+        };
+        /** CitationOut */
+        CitationOut: {
+            /** N */
+            n: number;
+            /** Chunk Id */
+            chunk_id: number;
+            /** Book Id */
+            book_id: number;
+            /**
+             * Book Title
+             * @default
+             */
+            book_title: string;
+            /** Chapter Idx */
+            chapter_idx: number;
+            /** Seg Start */
+            seg_start: number;
+            /** Seg End */
+            seg_end: number;
+            /**
+             * Quote
+             * @default
+             */
+            quote: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -658,6 +834,40 @@ export interface components {
              * @default 0
              */
             canceled: number;
+        };
+        /** MessageOut */
+        MessageOut: {
+            /** Id */
+            id: number;
+            /** Chat Id */
+            chat_id: number;
+            /** Role */
+            role: string;
+            /** Content */
+            content: string;
+            /** Citations */
+            citations?: components["schemas"]["CitationOut"][];
+            /** Steps */
+            steps?: components["schemas"]["StepOut"][];
+            /** Degraded */
+            degraded?: string[];
+            /**
+             * Tokens In
+             * @default 0
+             */
+            tokens_in: number;
+            /**
+             * Tokens Out
+             * @default 0
+             */
+            tokens_out: number;
+            /**
+             * Model
+             * @default
+             */
+            model: string;
+            /** Created At */
+            created_at: string | null;
         };
         /**
          * ModelInfoOut
@@ -919,6 +1129,84 @@ export interface components {
             /** Chapter Count */
             chapter_count: number;
         };
+        /** SearchHitOut */
+        SearchHitOut: {
+            /** Chunk Id */
+            chunk_id: number;
+            /** Book Id */
+            book_id: number;
+            /** Book Title */
+            book_title: string;
+            /** Chapter Idx */
+            chapter_idx: number;
+            /** Seg Start */
+            seg_start: number;
+            /** Seg End */
+            seg_end: number;
+            /** Text */
+            text: string;
+            /** Score */
+            score: number;
+            /** Rrf */
+            rrf: number;
+            /** Sources */
+            sources?: string[];
+        };
+        /** SearchRequest */
+        SearchRequest: {
+            /** Query */
+            query: string;
+            /** Book Id */
+            book_id?: number | null;
+            /**
+             * Mode
+             * @default companion
+             * @enum {string}
+             */
+            mode: "companion" | "analysis";
+            /** Chapter Idx Max */
+            chapter_idx_max?: number | null;
+            /**
+             * K
+             * @default 8
+             */
+            k: number;
+        };
+        /** SearchResultOut */
+        SearchResultOut: {
+            /** Query */
+            query: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "companion" | "analysis";
+            /** Hits */
+            hits?: components["schemas"]["SearchHitOut"][];
+            /** Steps */
+            steps?: components["schemas"]["StepOut"][];
+            /** Routed Books */
+            routed_books?: number[];
+            /** Chapter Idx Max */
+            chapter_idx_max?: number | null;
+            /**
+             * Reranked
+             * @default false
+             */
+            reranked: boolean;
+            /**
+             * Expanded
+             * @default false
+             */
+            expanded: boolean;
+            /**
+             * Chapter Layer
+             * @default false
+             */
+            chapter_layer: boolean;
+            /** Degraded */
+            degraded?: string[];
+        };
         /** SegmentOut */
         SegmentOut: {
             /** Idx */
@@ -929,6 +1217,32 @@ export interface components {
             kind: string;
             /** Char Offset */
             char_offset: number;
+        };
+        /**
+         * StepOut
+         * @description 一条过程轨迹。前端右侧面板按它逐条点亮。
+         */
+        StepOut: {
+            /** Name */
+            name: string;
+            /** Label */
+            label: string;
+            /**
+             * Status
+             * @default done
+             * @enum {string}
+             */
+            status: "running" | "done" | "skipped" | "failed";
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /**
+             * Elapsed Ms
+             * @default 0
+             */
+            elapsed_ms: number;
         };
         /** UtteranceOut */
         UtteranceOut: {
@@ -1800,6 +2114,264 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IndexStatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_api_search_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchResultOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_chats_api_chats_get: {
+        parameters: {
+            query?: {
+                book_id?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_chat_api_chats_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_chat_api_chats__chat_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_chat_api_chats__chat_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_chat_api_chats__chat_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_messages_api_chats__chat_id__messages_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ask_api_chats__chat_id__messages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 
 import { booksApi, type Book, type ChapterDetail, type ChapterSummary } from "@/api/books";
+import type { Citation } from "@/api/chat";
 import ChapterNav from "@/components/ChapterNav.vue";
 import ChapterToc from "@/components/ChapterToc.vue";
+import ChatPanel from "@/components/ChatPanel.vue";
 import { useAutoCenter } from "@/composables/useAutoCenter";
 import { usePlayerStore } from "@/stores/player";
 
@@ -23,6 +25,7 @@ const book = ref<Book | null>(null);
 const chapters = ref<ChapterSummary[]>([]);
 const current = ref<ChapterDetail | null>(null);
 const tocOpen = ref(false);
+const chatOpen = ref(false);
 const skin = ref<"read" | "play">("read");
 const fontSize = ref(19);
 const loading = ref(false);
@@ -57,6 +60,20 @@ async function loadChapter(idx: number, options: { reset?: boolean } = {}) {
   } finally {
     loading.value = false;
   }
+}
+
+/** 点引用角标：跳到那一段并闪一下，让「答案出自哪里」看得见。 */
+async function onCite(citation: Citation) {
+  chatOpen.value = false;
+  if (current.value?.idx !== citation.chapter_idx) {
+    await loadChapter(citation.chapter_idx);
+  }
+  await nextTick();
+  const node = document.querySelector<HTMLElement>(`[data-seg="${citation.seg_start}"]`);
+  if (!node) return;
+  node.scrollIntoView({ behavior: "smooth", block: "center" });
+  node.classList.add("flash");
+  window.setTimeout(() => node.classList.remove("flash"), 1800);
 }
 
 /** 句级进度上报（节流）：不节流的话每句一次请求，朗读时就成刷接口了。 */
@@ -203,6 +220,7 @@ onBeforeUnmount(() => {
       <div class="tools">
         <ChapterNav compact :can-prev="canPrev" :can-next="canNext" @prev="go(-1)" @next="go(1)" />
         <button class="ghost" @click="tocOpen = true">目录</button>
+        <button class="ghost" @click="chatOpen = true">问</button>
         <button class="ghost" @click="bumpFont">
           A{{ fontSize > 19 ? "＋" : "" }}
         </button>
@@ -221,7 +239,7 @@ onBeforeUnmount(() => {
         </p>
 
         <article class="prose">
-          <p v-for="seg in current?.segments ?? []" :key="seg.idx">
+          <p v-for="seg in current?.segments ?? []" :key="seg.idx" :data-seg="seg.idx">
             <template v-if="(player.bySegment.get(seg.idx) ?? []).length">
               <span
                 v-for="u in player.bySegment.get(seg.idx)"
@@ -313,5 +331,7 @@ onBeforeUnmount(() => {
         "
       />
     </el-drawer>
+
+    <ChatPanel :book-id="props.bookId" :open="chatOpen" @close="chatOpen = false" @cite="onCite" />
   </div>
 </template>

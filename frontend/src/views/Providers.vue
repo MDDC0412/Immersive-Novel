@@ -4,6 +4,7 @@ import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 
 import { providersApi, type Provider } from "@/api/providers";
+import CostPanel from "@/components/CostPanel.vue";
 import ProviderForm from "@/components/ProviderForm.vue";
 import { useCapabilityStore } from "@/stores/capability";
 
@@ -167,5 +168,7 @@ onMounted(() => void refresh());
       @close="formOpen = false"
       @saved="refresh"
     />
+
+    <CostPanel />
   </div>
 </template>

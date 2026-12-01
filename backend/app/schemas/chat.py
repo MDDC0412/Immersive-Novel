@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_serializer
 
+from app.schemas.retrieval import StepOut
+
 ChatMode = Literal["companion", "analysis"]
 MemMode = Literal["recent", "tokens"]
 
@@ -67,7 +69,8 @@ class MessageOut(BaseModel):
     role: str
     content: str
     citations: list[CitationOut] = Field(default_factory=list)
-    steps: list[dict] = Field(default_factory=list)
+    # 用 StepOut 而不是 dict：否则生成的前端类型是 {[key:string]: unknown}，等于没有类型
+    steps: list[StepOut] = Field(default_factory=list)
     degraded: list[str] = Field(default_factory=list)
     tokens_in: int = 0
     tokens_out: int = 0

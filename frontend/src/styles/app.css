@@ -858,6 +858,277 @@ button:disabled {
   cursor: not-allowed;
 }
 
+/* 引用跳转时的闪光：只闪一下，不改变排版 */
+.prose p.flash {
+  animation: flash-seg 1.8s ease-out;
+  border-radius: var(--radius-sm);
+}
+@keyframes flash-seg {
+  0% {
+    background: color-mix(in srgb, var(--accent) 26%, transparent);
+  }
+  100% {
+    background: transparent;
+  }
+}
+
+/* 对话面板 */
+.chat {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  gap: var(--sp-2);
+  font-size: 13px;
+  color: var(--fg-2);
+}
+.chat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: var(--sp-2);
+  border-bottom: 1px solid var(--hair);
+}
+.chat-head b {
+  font-family: var(--font-serif);
+  font-weight: 400;
+  font-size: 1rem;
+  color: var(--fg);
+}
+.chat-mode {
+  margin-left: var(--sp-2);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.1em;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hair);
+  cursor: pointer;
+}
+.chat-mode.safe {
+  color: var(--accent-2);
+}
+.chat-mode.open {
+  color: var(--accent);
+}
+.chat-degraded {
+  margin: 0;
+  padding: var(--sp-2);
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--accent);
+  border-left: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+.chat-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.msg-text {
+  margin: 0;
+  white-space: pre-wrap;
+  line-height: 1.85;
+  color: var(--fg);
+}
+.msg.user .msg-text {
+  color: var(--fg-3);
+  border-left: 2px solid var(--hair);
+  padding-left: var(--sp-2);
+}
+.msg-cites {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.cite {
+  font-size: 11px;
+  padding: 2px 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  color: var(--accent);
+  cursor: pointer;
+}
+.cite:hover {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.chat-steps {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  border-top: 1px solid var(--hair);
+  padding-top: var(--sp-2);
+}
+.chat-limit {
+  font-size: 11px;
+  color: var(--fg-3);
+}
+.chat-limit.warn {
+  color: var(--accent);
+}
+.step-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 180px;
+  overflow-y: auto;
+  font-size: 12px;
+  color: var(--fg-3);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.step-list li {
+  display: grid;
+  grid-template-columns: 14px 1fr auto;
+  gap: 6px;
+  align-items: baseline;
+}
+.step-list li em {
+  grid-column: 2 / -1;
+  font-style: normal;
+  font-size: 11px;
+  opacity: 0.75;
+}
+.step-list li.skipped {
+  opacity: 0.55;
+}
+.step-list li.failed .step-mark {
+  color: var(--accent);
+}
+.chat-input {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: flex-end;
+}
+.chat-input textarea {
+  flex: 1;
+  resize: none;
+  padding: 8px 10px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-2) 55%, transparent);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.chat-input textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.chat-input .primary {
+  padding: 8px 16px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+  cursor: pointer;
+}
+.chat-input .primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 成本预估 */
+.cost {
+  margin-top: var(--sp-6);
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--hair);
+}
+.cost-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.cost-head h2 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-weight: 400;
+  font-size: 1.1rem;
+  letter-spacing: 0.08em;
+}
+.cost-total {
+  font-size: 1.1rem;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.cost-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+  margin: var(--sp-3) 0;
+  font-size: 12px;
+  color: var(--fg-2);
+}
+.cost-controls label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.cost-controls select,
+.cost-controls input[type="number"] {
+  padding: 4px 7px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-2) 55%, transparent);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+.cost-controls input[type="number"] {
+  width: 68px;
+}
+.cost-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.cost-table th,
+.cost-table td {
+  text-align: left;
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--hair);
+  vertical-align: top;
+}
+.cost-table th {
+  font-weight: 400;
+  color: var(--fg-3);
+  letter-spacing: 0.08em;
+}
+.cost-table td em {
+  display: block;
+  font-style: normal;
+  font-size: 11px;
+  color: var(--fg-3);
+  margin-top: 2px;
+}
+.cost-unknown {
+  margin-top: var(--sp-3);
+  font-size: 12px;
+  color: var(--accent);
+}
+.cost-unknown b {
+  letter-spacing: 0.1em;
+}
+.cost-unknown ul,
+.cost-assumptions {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  line-height: 1.8;
+}
+.cost-assumptions {
+  font-size: 11px;
+  color: var(--fg-3);
+}
+
 /* 句级高亮：只有当前句变色，段内其余句子保持原样 */
 .utt {
   cursor: pointer;

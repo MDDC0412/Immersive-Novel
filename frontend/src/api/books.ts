@@ -1,5 +1,5 @@
 import type { components } from "./openapi";
-import { del, getJson, postForm, postJson, request } from "./http";
+import { del, getJson, patchJson, postForm, postJson, putJson, request } from "./http";
 
 // 类型全部来自后端 OpenAPI 生成，禁止手写契约（AGENTS.md §2.8）
 export type Book = components["schemas"]["BookOut"];
@@ -15,6 +15,8 @@ export type IndexEnqueued = components["schemas"]["IndexEnqueued"];
 export type JobList = components["schemas"]["JobListOut"];
 // items 在生成物里是可选数组，这里取数组元素类型
 export type Job = NonNullable<JobList["items"]>[number];
+export type Progress = components["schemas"]["ProgressOut"];
+export type ProgressIn = components["schemas"]["ProgressIn"];
 
 export const booksApi = {
   list: () => getJson<Book[]>("/api/books"),
@@ -31,6 +33,11 @@ export const booksApi = {
   capability: () => getJson<Capability>("/api/capability"),
   prepareSpeech: (id: number, idx: number) =>
     request<ChapterSpeech>(`/api/books/${id}/chapters/${idx}/speech`, { method: "POST" }),
+
+  // ---- 阅读进度 ----
+  progress: (id: number) => getJson<Progress>(`/api/books/${id}/progress`),
+  saveProgress: (id: number, body: ProgressIn) =>
+    putJson<Progress>(`/api/books/${id}/progress`, body),
 
   // ---- 索引 ----
   indexStatus: (id: number) => getJson<IndexStatus>(`/api/books/${id}/index/status`),

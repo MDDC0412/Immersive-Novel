@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from app.api import books as books_api
 from app.api import indexing as indexing_api
 from app.api import jobs as jobs_api
+from app.api import progress as progress_api
 from app.api import providers as providers_api
 from app.api import speech as speech_api
 from app.api import system as system_api
@@ -79,6 +80,7 @@ app.add_middleware(
 
 app.include_router(books_api.router)
 app.include_router(speech_api.router)
+app.include_router(progress_api.router)
 app.include_router(providers_api.router)
 app.include_router(jobs_api.router)
 app.include_router(indexing_api.router)

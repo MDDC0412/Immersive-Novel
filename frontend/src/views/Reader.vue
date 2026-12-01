@@ -48,11 +48,33 @@ async function loadChapter(idx: number, options: { reset?: boolean } = {}) {
     window.scrollTo({ top: 0, behavior: "smooth" });
     // 句子表在建表后即可播放；音频按需合成
     await player.load(props.bookId, idx, detail.segments, options);
+    // 后端也要知道进度：陪读模式的剧透边界靠它（服务端「只进不退」，回看不会倒退）
+    void booksApi
+      .saveProgress(props.bookId, { chapter_idx: idx, utterance_idx: 0, mode: "text", audio_ms: 0 })
+      .catch(() => undefined);
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : "章节加载失败");
   } finally {
     loading.value = false;
   }
+}
+
+/** 句级进度上报（节流）：不节流的话每句一次请求，朗读时就成刷接口了。 */
+let reportTimer: number | undefined;
+function reportProgress() {
+  window.clearTimeout(reportTimer);
+  reportTimer = window.setTimeout(() => {
+    const chapterIdx = current.value?.idx;
+    if (chapterIdx === undefined) return;
+    void booksApi
+      .saveProgress(props.bookId, {
+        chapter_idx: chapterIdx,
+        utterance_idx: player.idx,
+        mode: player.playing ? "audio" : "text",
+        audio_ms: 0,
+      })
+      .catch(() => undefined);
+  }, 2500);
 }
 
 function go(delta: number) {
@@ -96,6 +118,7 @@ watch(
   () => player.idx,
   () => {
     player.persist();
+    reportProgress();
     // 跟随被用户关掉时绝不抢滚动，否则正在读的段落会被拽走
     if (!player.playing || !following.value) return;
     requestAnimationFrame(() => centerCurrent());
@@ -143,8 +166,17 @@ onMounted(async () => {
   try {
     book.value = await booksApi.get(props.bookId);
     chapters.value = await booksApi.chapters(props.bookId);
-    const saved = Number(localStorage.getItem(`novel:progress:${props.bookId}`) ?? "0");
-    const start = Number.isFinite(saved) && saved < chapters.value.length ? saved : 0;
+    // 进度以「本地与服务端取较大值」为准：服务端只进不退，本地可能是上次没上报的更新
+    const local = Number(localStorage.getItem(`novel:progress:${props.bookId}`) ?? "0");
+    let fromServer = 0;
+    try {
+      const progress = await booksApi.progress(props.bookId);
+      if (progress.exists) fromServer = progress.chapter_idx;
+    } catch {
+      // 拿不到进度不影响读书，按本地来
+    }
+    const saved = Math.max(Number.isFinite(local) ? local : 0, fromServer);
+    const start = saved < chapters.value.length ? saved : 0;
     await loadChapter(start);
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : "这本书打不开");

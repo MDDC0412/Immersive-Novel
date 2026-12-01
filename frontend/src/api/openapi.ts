@@ -117,6 +117,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{book_id}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Progress */
+        get: operations["get_progress_api_books__book_id__progress_get"];
+        /** Put Progress */
+        put: operations["put_progress_api_books__book_id__progress_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/providers": {
         parameters: {
             query?: never;
@@ -679,6 +697,63 @@ export interface components {
             /** Doc Hint */
             doc_hint: string;
         };
+        /** ProgressIn */
+        ProgressIn: {
+            /** Chapter Idx */
+            chapter_idx: number;
+            /**
+             * Utterance Idx
+             * @default 0
+             */
+            utterance_idx: number;
+            /** Seg Id */
+            seg_id?: number | null;
+            /**
+             * Mode
+             * @default text
+             */
+            mode: string;
+            /**
+             * Audio Ms
+             * @default 0
+             */
+            audio_ms: number;
+        };
+        /**
+         * ProgressOut
+         * @description 进度。`exists=false` 表示还没读过（此时 chapter_idx 为 0）。
+         */
+        ProgressOut: {
+            /**
+             * Exists
+             * @default false
+             */
+            exists: boolean;
+            /**
+             * Chapter Idx
+             * @default 0
+             */
+            chapter_idx: number;
+            /**
+             * Utterance Idx
+             * @default 0
+             */
+            utterance_idx: number;
+            /** Seg Id */
+            seg_id?: number | null;
+            /**
+             * Mode
+             * @default text
+             */
+            mode: string;
+            /**
+             * Audio Ms
+             * @default 0
+             */
+            audio_ms: number;
+            /** Updated At */
+            updated_at?: string | null;
+        };
         /**
          * ProviderCheck
          * @description 体检结果。存进 providers.last_check_json，也直接回给前端。
@@ -1235,6 +1310,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_progress_api_books__book_id__progress_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                book_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgressOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_progress_api_books__book_id__progress_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                book_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProgressIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgressOut"];
                 };
             };
             /** @description Validation Error */

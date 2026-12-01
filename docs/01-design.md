@@ -404,8 +404,8 @@ BM25 这一路很关键：倒排表本就是全库共享的（一个 token 的 p
 | GET | `/api/books/{id}/chapters` | 章节目录 |
 | GET | `/api/books/{id}/chapters/{idx}` | 章节正文（段落数组 + 锚点） |
 | PATCH | `/api/books/{id}/chapters` | 切章修正：改名 / 合并 / 拆分 |
-| GET | `/api/books/{id}/progress` | 阅读/收听进度 |
-| PUT | `/api/books/{id}/progress` | 更新进度 |
+| GET | `/api/books/{id}/progress` | 阅读/收听进度；`exists=false` 表示还没读过 |
+| PUT | `/api/books/{id}/progress` | 更新进度；**只进不退**（见 §8.1） |
 
 ### 索引与问答（M3）
 
@@ -554,6 +554,14 @@ BM25 这一路很关键：倒排表本就是全库共享的（一个 token 的 p
 - 倍速：`playbackRate` 只改播放速率，不改 idx、不写库。
 - 切章：先落库当前 idx，再加载下一章；若目标章音频未就绪，回落「阅读模式 + 待合成」提示，不假装在播。
 - **因此每条 utterance 合成完必须写入 `duration_ms`**；缺失时按字符数估算并标 `estimated=true`，UI 上不隐藏这个标记。
+
+**进度只进不退（2026-12-01 落地）**：`PUT /api/books/{id}/progress` 会忽略比当前记录更小的 `chapter_idx`。
+理由：切章、朗读跳句、浏览器后退都会触发写入，一旦允许回退，一次误触就能把「已读到第 30 章」改回第 3 章，
+陪读模式的剧透防线跟着失效。重读不倒退，只是不再往后记账。
+
+**前后端的分工**：前端仍在 localStorage 存一份（刷新即恢复，不依赖网络），
+后端这份是**权威**——打开书时取「本地与服务端的较大值」。服务端那份的唯一消费者是陪读模式的过滤，
+M2 遗留的「进度只在前端」这条技术债到此关闭。
 
 ### 8.2 插图呈现：浮动背景层
 

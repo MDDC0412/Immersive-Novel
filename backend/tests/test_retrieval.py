@@ -146,3 +146,60 @@ async def test_search_returns_metadata_for_citations():
     assert top.chapter_idx == 0
     assert 0 <= top.seg_start <= top.seg_end
     assert top.text
+
+
+# --------------------------------------------------------------------------- #
+# 过程轨迹（将来问答页右侧面板逐条点亮）
+# --------------------------------------------------------------------------- #
+async def test_search_emits_steps_for_every_stage():
+    async with SessionLocal() as session:
+        book_id, _ = await _book(session, CHUNKS, title="轨迹书")
+        result = await service.search(session, "叶文洁 红岸", book_ids=[book_id])
+
+    names = [step.name for step in result.steps]
+    for expected in (
+        "chapter_layer",
+        "recall_vector",
+        "recall_bm25_word",
+        "recall_bm25_bigram",
+        "fuse",
+    ):
+        assert expected in names, f"缺少轨迹 {expected}，实际：{names}"
+
+    # 每条轨迹都要有状态与耗时，前端才好逐条点亮
+    for step in result.steps:
+        assert step.status in {"running", "done", "skipped", "failed"}
+        assert step.label
+        assert step.elapsed_ms >= 0
+
+    # 没配 Embedding 时，向量那条轨迹应当是「跳过」而不是「完成」
+    vector_step = next(step for step in result.steps if step.name == "recall_vector")
+    assert vector_step.status == "skipped"
+
+
+async def test_chapter_layer_skipped_when_summaries_are_sparse():
+    """摘要只覆盖零星几章时不启用章节层：按摘要过滤会把正确答案挡在门外。"""
+    async with SessionLocal() as session:
+        book_id, _ = await _book(session, CHUNKS, title="摘要稀疏书")
+        result = await service.search(session, "叶文洁", book_ids=[book_id])
+
+    assert result.chapter_layer is False
+    assert "chapter_layer" in result.degraded
+    chapter_step = next(step for step in result.steps if step.name == "chapter_layer")
+    assert chapter_step.status == "skipped"
+
+
+async def test_global_mode_routes_to_candidate_books():
+    """不指定书时先路由：关键词那一路足以把对的书挑出来。"""
+    async with SessionLocal() as session:
+        target, target_chunks = await _book(session, CHUNKS, title="路由目标书")
+        await _book(session, ["完全无关的一本讲股票和基金的书。"], title="无关书")
+
+        result = await service.search(session, "叶文洁 红岸", k=3)
+
+    assert result.routed_books, "全局模式应当先挑出候选书"
+    assert target in result.routed_books
+    assert any(step.name == "route" for step in result.steps)
+    if result.chunks:
+        assert result.chunks[0].book_id == target
+        assert result.chunks[0].chunk_id in target_chunks

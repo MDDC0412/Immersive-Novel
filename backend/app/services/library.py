@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import shutil
 from pathlib import Path
 from uuid import uuid4
 
@@ -18,6 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import paths
 from app.core.errors import AppError, ErrorCode
 from app.db.models import Book, Chapter, Segment
+from app.services.indexing import bm25
+from app.services.indexing.vector_store import vector_store
 from app.services.ingest.chapter_split import rebuild_by_ranges, split_chapters
 from app.services.ingest.dispatch import SUPPORTED_EXTS, parse_file
 from app.services.ingest.segment import chapter_char_count, split_segments
@@ -176,11 +179,34 @@ async def get_book(session: AsyncSession, book_id: int) -> Book:
 
 
 async def delete_book(session: AsyncSession, book_id: int) -> None:
+    """删书：**一个动作清干净**，不要求用户分别删索引。
+
+    数据库里的 chunks / chunk_vectors / bm25_terms / bm25_stats / chapter_summaries /
+    entities / entity_aliases / task_jobs / reading_progress / utterances 全部靠外键
+    `ON DELETE CASCADE` 自动带走（前提是 `PRAGMA foreign_keys=ON`，见 db/session.py）。
+
+    但有三样东西数据库管不到，必须在这里显式收尾（AGENTS.md §4.3「一处不许漏」）：
+    1. **进程内向量缓存**：`VectorStore` 按 book_id 缓存了整本矩阵，不清就是白占内存；
+    2. **BM25 的 df 统计**：倒排行会被级联删掉，但 `bm25_dict.df` 是派生统计，
+       不重算就会留下「幽灵文档」，让全库检索的 IDF 偏小；
+    3. **磁盘缓存**：音频（`data/audio/<book_id>/`）与插图（`data/images/<book_id>/`）。
+    """
     book = await get_book(session, book_id)
     relative = book.file_path
-    await session.delete(book)  # 外键 CASCADE 会带走 chapters / segments
+    await session.delete(book)
     await session.commit()
 
+    # ① 进程内向量缓存
+    vector_store.invalidate(book_id)
+
+    # ② BM25 的 df：倒排已被级联删除，统计必须重算
+    await bm25.rebuild_doc_freq(session)
+
+    # ③ 磁盘缓存（音频 / 插图）
+    for directory in (paths.audio_dir() / str(book_id), paths.images_dir() / str(book_id)):
+        shutil.rmtree(directory, ignore_errors=True)
+
+    # ④ 上传原文件
     target = paths.data_dir() / relative
     try:
         target.unlink(missing_ok=True)

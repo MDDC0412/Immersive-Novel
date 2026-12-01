@@ -276,6 +276,23 @@ jieba 把「山门前」切成 → 门前          ← 「山门」这个地名�
 | 古筝行动 | 11.07 · 纳米丝那段 | 10.79 · 同一段 |
 | 智子 | 5.18 · 智子别墅 | 5.20 · 智子系统 |
 
+### 3.1.5 删书：一个动作清干净
+
+`DELETE /api/books/{id}` 一次调用带走全部，**不要求用户分别删索引**：
+
+| 对象 | 谁来清 |
+|---|---|
+| `chapters / segments / chunks / chunk_vectors / utterances` | 外键 `ON DELETE CASCADE` |
+| `bm25_terms`（挂在 `chunks` 上）、`bm25_stats / chapter_summaries / entities / entity_aliases / task_jobs / reading_progress`（挂在 `books` 上） | 外键 `ON DELETE CASCADE` |
+| 上传原文件 | `services/library.delete_book` 显式 unlink |
+| **进程内向量缓存** | 显式 `vector_store.invalidate(book_id)` |
+| **BM25 的 df 统计** | 显式 `bm25.rebuild_doc_freq()`——倒排行被级联删掉了，但 df 是派生统计，不重算会留下「幽灵文档」把全库 IDF 拉偏 |
+| 音频 / 插图缓存目录 | 显式 `shutil.rmtree(data/audio/<book_id>)` 与 `data/images/<book_id>` |
+
+> 最后三样是**数据库管不到**的，2026-12-01 补上（此前确实漏了）。
+> 对应的回归测试在 `tests/test_delete_cascade.py`：删完书后逐个断言上面每一类都归零，
+> 连磁盘目录是否存在都检查。
+
 ### 3.2 人物与场景
 
 ```sql

@@ -1,4 +1,8 @@
-"""段落锚点必须精确：读、听、图三条线全靠它定位。"""
+"""段落锚点必须精确：读、听、图三条线全靠它定位。
+
+两种排版都要覆盖：**空行分段**（Word 导出 / Markdown）与 **一行一段**（实体书转 txt、网文），
+外加容易误判的 **硬换行**（每 80 字折行的 txt，行尾没有句末标点）。
+"""
 
 from __future__ import annotations
 
@@ -32,33 +36,12 @@ def test_quote_kind_detected():
     assert kinds[0] == "para"
 
 
-def test_single_newline_does_not_split():
+def test_short_text_with_single_newlines_is_not_split():
+    """短文本里的单换行不拆——避免把正常段落切碎。"""
     text = "第一句。\n第二句。\n第三句。"
     segs = split_segments(text)
     assert len(segs) == 1
     assert segs[0].text == text
-
-
-def test_long_block_falls_back_to_line_split():
-    """「一行一段」的排版（实体书转 txt）：超过 1200 字的块要按换行切开。
-
-    否则《三体》那种 92 万字的书只会切出几十个几千字的巨型段落，
-    引用跳转会粗糙到没用。
-    """
-    lines = [f"第{index}行，这是一段不长不短的正文内容。" for index in range(200)]
-    text = "\n".join(lines)
-    segs = split_segments(text)
-    assert len(segs) == 200
-    assert all(seg.text == line for seg, line in zip(segs, lines, strict=True))
-    # 偏移必须逐行精确
-    for seg in segs:
-        assert text[seg.char_offset : seg.char_offset + len(seg.text)] == seg.text
-
-
-def test_short_block_still_keeps_single_newline():
-    """短块里的单换行仍然不拆——避免把正常段落切碎。"""
-    text = "第一句。\n第二句。\n第三句。" * 5  # 仍远小于 1200 字
-    assert len(split_segments(text)) == 1
 
 
 def test_heading_kind():
@@ -74,3 +57,43 @@ def test_char_count_ignores_whitespace():
 def test_empty_input():
     assert split_segments("") == []
     assert split_segments("   \n\n  ") == []
+
+
+# --------------------------------------------------------------------------- #
+# 「一行一段」排版（实体书转 txt / 网文）
+# --------------------------------------------------------------------------- #
+def _line_style_chapter(lines: int = 200) -> str:
+    # 每行都是一个完整的自然段（以句号收尾），这才是「一行一段」的真实形态
+    sentence = "韩立沿着山道向上走，风雪越来越大，他把衣领竖起来。"
+    return "\n".join(sentence for _ in range(lines))
+
+
+def test_line_paragraph_layout_splits_every_line():
+    """一行一段的书：整章只有一处空行块，但每行都是一个自然段，必须逐行切开。
+
+    《三体》实测踩到的坑：逐块判断（块长 > 1200 才切）会漏掉「886 字的块里塞了 15 段」，
+    读者看到的是一整面墙的字。
+    """
+    text = _line_style_chapter()
+    segs = split_segments(text)
+    assert len(segs) == 200
+    assert all("\n" not in seg.text for seg in segs)
+    for seg in segs:
+        assert text[seg.char_offset : seg.char_offset + len(seg.text)] == seg.text
+
+
+def test_hard_wrapped_text_is_not_split_per_line():
+    """硬换行的 txt（每 80 字折行、行尾没有句末标点）不能被当成一行一段。"""
+    paragraph = "韩立沿着山道向上走" * 20  # 长句，会被折成多行且行尾无标点
+    wrapped = "\n".join(paragraph[i : i + 40] for i in range(0, len(paragraph), 40))
+    text = f"{wrapped}\n\n{wrapped}"
+    segs = split_segments(text)
+    assert len(segs) == 2, "硬换行被误判成一行一段，句子会被拦腰切断"
+    assert all("\n" in seg.text for seg in segs)
+
+
+def test_oversized_single_line_is_hard_cut():
+    """单行几万字（损坏文件）要硬切，不能产生一个巨型段落。"""
+    segs = split_segments("韩" * 5000)
+    assert len(segs) > 1
+    assert max(len(seg.text) for seg in segs) <= 1200

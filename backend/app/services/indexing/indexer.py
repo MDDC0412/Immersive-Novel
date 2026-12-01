@@ -35,6 +35,7 @@ from app.db.models import (
 from app.providers import embed as embed_provider
 from app.providers.llm import ReasoningLevel
 from app.services import providers as provider_service
+from app.services.images import scenes as scene_service
 from app.services.indexing import bm25
 from app.services.indexing.chunk import DEFAULT_TARGET_CHARS, STRATEGIES, Unit, split_chapter
 from app.services.indexing.summarize import summarize_book, summarize_chapter
@@ -324,6 +325,8 @@ async def handle_summary(session: AsyncSession, job: TaskJob) -> None:
 
     await _merge_entities(session, book.id, chapter.id, result.entities, result.aliases)
     await session.commit()
+    # M4：摘要里带回来的场景立刻落成 scenes 行，阅读器打开这一章就有场景卡
+    await scene_service.sync_chapter(session, chapter.id)
     logger.info(
         "第 %s 章摘要完成（%d/%d tokens，%d 人物，%d 场景%s）",
         chapter.idx,

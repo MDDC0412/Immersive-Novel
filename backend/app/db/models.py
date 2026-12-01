@@ -10,7 +10,17 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -232,6 +242,67 @@ class ChapterSummary(Base):
     model: Mapped[str] = mapped_column(String(128), default="")
     tokens_in: Mapped[int] = mapped_column(Integer, default=0)
     tokens_out: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# --------------------------------------------------------------------------- #
+# M4：场景与插图
+# --------------------------------------------------------------------------- #
+class Scene(Base):
+    """一个场景 = 章内段落区间 [seg_start, seg_end] 对应的一幕。
+
+    数据来源是 M3 的 `chapter_summaries.scenes_json`（LLM 同一次调用产出），
+    迁移 0006 已把它们回填成行。`image_status`: pending|queued|generating|ready|failed。
+    `image_path` 是相对 `data/images/` 的路径，指向 `image_assets` 里当前生效的那张。
+    """
+
+    __tablename__ = "scenes"
+    __table_args__ = (UniqueConstraint("chapter_id", "idx", name="ux_scenes_chapter_idx"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    book_id: Mapped[int] = mapped_column(
+        ForeignKey("books.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    chapter_id: Mapped[int] = mapped_column(
+        ForeignKey("chapters.id", ondelete="CASCADE"), nullable=False
+    )
+    idx: Mapped[int] = mapped_column(Integer, nullable=False)
+    seg_start: Mapped[int] = mapped_column(Integer, default=0)
+    seg_end: Mapped[int] = mapped_column(Integer, default=0)
+    beat: Mapped[str] = mapped_column(Text, default="")
+    prompt: Mapped[str] = mapped_column(Text, default="")
+    entity_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    style: Mapped[str] = mapped_column(String(32), default="")
+    seed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    image_path: Mapped[str] = mapped_column(String(300), default="")
+    image_status: Mapped[str] = mapped_column(String(12), default="pending")
+    error: Mapped[str] = mapped_column(Text, default="")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ImageAsset(Base):
+    """一张生成的图。同一个场景可有多个候选；`is_current=1` 的是阅读器正在用的那张。"""
+
+    __tablename__ = "image_assets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    scene_id: Mapped[int] = mapped_column(
+        ForeignKey("scenes.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    book_id: Mapped[int] = mapped_column(
+        ForeignKey("books.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    path: Mapped[str] = mapped_column(String(300), nullable=False)
+    prompt_used: Mapped[str] = mapped_column(Text, default="")
+    provider_id: Mapped[int | None] = mapped_column(
+        ForeignKey("providers.id", ondelete="SET NULL"), nullable=True
+    )
+    model: Mapped[str] = mapped_column(String(128), default="")
+    width: Mapped[int] = mapped_column(Integer, default=0)
+    height: Mapped[int] = mapped_column(Integer, default=0)
+    seed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    is_current: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

@@ -18,6 +18,7 @@ from app.core.crypto import decrypt, encrypt, mask
 from app.core.errors import AppError, ErrorCode
 from app.db.models import Provider
 from app.providers import embed as embed_provider
+from app.providers import image as image_provider
 from app.providers import llm as llm_provider
 from app.providers import rerank as rerank_provider
 from app.providers.base import ProviderSpec
@@ -35,8 +36,8 @@ logger = logging.getLogger("novel.providers")
 
 KINDS: tuple[str, ...] = ("llm", "embed", "rerank", "tts", "image")
 
-# 这几类没有模型名就完全没法工作；tts/image 留给 M4/M5 再收紧
-_MODEL_REQUIRED = {"llm", "embed", "rerank"}
+# 这几类没有模型名就完全没法工作；tts 留给 M5 再收紧
+_MODEL_REQUIRED = {"llm", "embed", "rerank", "image"}
 
 # 模型能力上限存在 extra_json 里，不占新的表列（design §3.4 的 extra_json 就是干这个的）
 _LIMIT_KEYS = ("context_window", "max_output_tokens")
@@ -322,7 +323,22 @@ async def _probe(spec: ProviderSpec) -> str:
         docs = ["测试文档一：山门前的雪。", "测试文档二：无关的股票行情。"]
         result = await rerank_provider.rerank(spec, "山门", docs, top_n=2)
         return f"重排可用，返回 {len(result.hits)} 条，用量 {result.tokens} tokens"
-    # tts / image 在 M4/M5 才落地，此处只验地址通不通
+    if spec.kind == "image":
+        # 体检**不真的画一张**：那是要花钱的（用户反复强调额度）。
+        # 能列出模型或 /health 通，就认为服务在；画不画得出来由第一次生成见分晓。
+        models = await _models_of(spec)
+        alive = await image_provider.health(spec)
+        if not models and not alive:
+            raise AppError(
+                ErrorCode.PROVIDER_UNAVAILABLE,
+                "图像服务没有响应：/v1/models 与 /health 都不通。请检查地址，"
+                "本地 MOSS 是否已启动。",
+                status_code=503,
+                retryable=True,
+            )
+        suffix = "（本地 /health 正常）" if alive else ""
+        return f"图像服务可用，找到 {len(models)} 个模型{suffix}"
+    # 其余（tts）在 M5 才落地，此处只验地址通不通
     models = await llm_provider.list_models(spec)
     return f"地址可达，模型列表 {len(models)} 个"
 
@@ -337,6 +353,21 @@ async def _models_of(spec: ProviderSpec) -> list[str]:
     except AppError:
         return []
     return []
+
+
+def _infer_image_caps(provider: Provider, models: list[str]) -> None:
+    """图像能力：能探的探、探不到的保持用户勾选。
+
+    `text_to_image` / `image_edit` 从模型名保守推断；`reference_lock` 无法可靠探测
+    （需求 §3.9），**只认用户显式勾选**，这里绝不自动打开。
+    """
+    inferred = image_provider.infer_capabilities(models or [provider.model])
+    user = _loads(provider.capabilities_json)
+    merged = dict(inferred)
+    for key in inferred:
+        if key in user:  # 用户填过的优先，别用推断覆盖人的判断
+            merged[key] = bool(user[key])
+    provider.capabilities_json = json.dumps(merged, ensure_ascii=False)
 
 
 async def _autofill_limits(provider: Provider, spec: ProviderSpec) -> None:
@@ -402,6 +433,8 @@ async def check_provider(session: AsyncSession, provider_id: int) -> ProviderOut
         ok = True
         models = await _models_of(spec)
         await _autofill_limits(provider, spec)
+        if provider.kind == "image":
+            _infer_image_caps(provider, models)
     except AppError as exc:
         error_code = exc.code
         detail = exc.message

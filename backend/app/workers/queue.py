@@ -45,6 +45,9 @@ DEFAULT_KIND_LIMITS: dict[str, int] = {
     "embed": 6,  # 向量化：纯 IO，可以多挂几个
     "chunk": 4,  # 分块：真正吃 CPU，与进程池 worker 数对齐，多了只会在池里排队
     "bm25": 1,  # 倒排：全表 GROUP BY 重算 df，串行更稳
+    # 生图：本地 GPU 任务，与本地 TTS 共用串行队列 + GPU 互斥。
+    # 并发 1 是硬要求（AGENTS.md §2.1 / 需求 §3.9），不是调优参数。
+    "image": 1,
 }
 
 

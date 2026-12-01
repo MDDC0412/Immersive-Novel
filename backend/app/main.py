@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from app.api import books as books_api
 from app.api import chat as chat_api
 from app.api import cost as cost_api
+from app.api import images as images_api
 from app.api import indexing as indexing_api
 from app.api import jobs as jobs_api
 from app.api import progress as progress_api
@@ -30,6 +31,8 @@ from app.db.seed import seed_providers
 from app.db.session import SessionLocal, dispose_engine, init_db
 from app.providers.base import close_client
 from app.services import maintenance
+from app.services.images import scenes as scene_service
+from app.services.images import service as images_service
 from app.services.indexing import indexer
 from app.workers.cpu import init_pool, shutdown_pool
 from app.workers.queue import JobQueue
@@ -50,11 +53,14 @@ async def lifespan(app: FastAPI):
     await init_db()
     async with SessionLocal() as session:
         await seed_providers(session)
+        # M4：把 M3 攒下的 scenes_json 回填成 scenes 行（幂等，只有第一次真的写）
+        await scene_service.sync_all(session)
     init_pool()
 
     # 任务队列：单进程内几个 asyncio worker，靠带条件的 UPDATE 抢任务
     indexer.install()  # 先注册任务类型，再启动 worker
     maintenance.install()
+    images_service.install()
     queue = JobQueue(SessionLocal, concurrency=settings.app_job_concurrency)
     await queue.start()
     app.state.jobs = queue
@@ -92,6 +98,7 @@ app.include_router(indexing_api.router)
 app.include_router(search_api.router)
 app.include_router(chat_api.router)
 app.include_router(cost_api.router)
+app.include_router(images_api.router)
 app.include_router(system_api.router)
 
 

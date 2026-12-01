@@ -1,0 +1,302 @@
+"""M4：场景表、回填、优先级队列、失败占位、导出。
+
+原则和 M3 的测试一致：用真实 DB + 真实 SQLite，不 mock。
+生图本身不在这里真连（没有图像服务时它会优雅失败），那是端到端验证的事。
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import sqlite3
+import zipfile
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import delete
+
+from app.core import paths
+from app.core.errors import AppError, ErrorCode
+from app.db.models import (
+    Chapter,
+    ChapterSummary,
+    ImageAsset,
+    Provider,
+    ReadingProgress,
+    Scene,
+)
+from app.db.session import SessionLocal, init_db
+from app.main import app
+from app.services.images import prompt as prompt_builder
+from app.services.images import scenes as scene_service
+from app.services.images import service as image_service
+from app.workers.queue import DEFAULT_KIND_LIMITS, JobQueue
+
+NOVEL = (
+    "第一章 山雨\n\n"
+    + "山道走到尽头，雾就浓了。" * 30
+    + "\n\n第二章 夜灯\n\n"
+    + "两盏灯笼浮在半空，照得石阶发青，远处传来一声犬吠。" * 20
+    + "\n\n第三章 山门\n\n"
+    + "「来者何人。」守门弟子按剑而立，山风把他衣角吹得猎猎作响。" * 20
+    + "\n"
+)
+
+SCENES = [
+    {
+        "para_range": [0, 1],
+        "beat": "山雨欲来，韩立独自上山。",
+        "visual_prompt": "A lone traveler in worn robes climbing a foggy mountain path",
+    },
+    {
+        "para_range": [2, 3],
+        "beat": "雾里亮起两盏灯笼。",
+        "visual_prompt": "Two lanterns floating in heavy mist above stone steps",
+    },
+]
+
+
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(app) as c:
+        yield c
+
+
+async def _clear_image_provider(session) -> None:
+    await session.execute(delete(Provider).where(Provider.kind == "image"))
+    await session.commit()
+
+
+def _make_book(client: TestClient, title: str) -> tuple[int, list[int]]:
+    # 每本书结尾带自己的名字：上传按 SHA-256 去重，内容完全一样会被判成同一本
+    content = (NOVEL + f"\n\n{title}专用的结尾。\n").encode()
+    book = client.post("/api/books", files={"file": (f"{title}.txt", content, "text/plain")}).json()
+    chapters = client.get(f"/api/books/{book['id']}/chapters").json()
+    return book["id"], [item["id"] for item in chapters]
+
+
+async def _add_summary(book_id: int, chapter_id: int, scenes: list[dict[str, object]]) -> None:
+    async with SessionLocal() as session:
+        chapter = await session.get(Chapter, chapter_id)
+        assert chapter is not None
+        chapter.char_count = 1200  # 超过 MIN_CHAPTER_CHARS，才会进预生成
+        existing = await session.get(ChapterSummary, chapter_id)
+        payload = json.dumps(scenes, ensure_ascii=False)
+        if existing is None:
+            session.add(
+                ChapterSummary(
+                    chapter_id=chapter_id,
+                    book_id=book_id,
+                    summary="测试摘要",
+                    scenes_json=payload,
+                )
+            )
+        else:
+            existing.scenes_json = payload
+        await session.commit()
+
+
+async def test_scenes_backfill_and_resync_is_idempotent(client: TestClient):
+    await init_db()
+    async with SessionLocal() as session:
+        await _clear_image_provider(session)
+        book_id, chapter_ids = _make_book(client, "场景回填书")
+        await _add_summary(book_id, chapter_ids[0], SCENES)
+
+        assert await scene_service.sync_chapter(session, chapter_ids[0]) == 2
+        rows = await scene_service.list_for_chapter(session, chapter_ids[0])
+        assert [row.idx for row in rows] == [0, 1]
+        assert rows[0].seg_start == 0 and rows[0].seg_end == 1
+        assert "foggy mountain" in rows[0].prompt
+        assert rows[0].image_status == "pending"
+
+        # 再同步一次：不重复插
+        assert await scene_service.sync_chapter(session, chapter_ids[0]) == 0
+        again = await scene_service.list_for_chapter(session, chapter_ids[0])
+        assert [row.id for row in again] == [row.id for row in rows]
+
+        # 摘要改成只剩一幕：尾部行被删，已生成的图仍保留在第一条上
+        rows[0].image_status = "ready"
+        rows[0].image_path = f"images/{book_id}/x.png"
+        await session.commit()
+        await _add_summary(book_id, chapter_ids[0], SCENES[:1])
+        assert await scene_service.sync_chapter(session, chapter_ids[0]) == 0
+        left = await scene_service.list_for_chapter(session, chapter_ids[0])
+        assert len(left) == 1
+        assert left[0].id == rows[0].id
+        assert left[0].image_status == "ready"
+
+
+async def test_prefetch_uses_three_level_priority(client: TestClient):
+    await init_db()
+    image_service.install()  # 注册 kind=image，入队时才能通过校验
+
+    async with SessionLocal() as session:
+        await _clear_image_provider(session)
+        book_id, chapter_ids = _make_book(client, "优先级书")
+        for chapter_id in chapter_ids:
+            await _add_summary(book_id, chapter_id, SCENES)
+
+        session.add(ReadingProgress(book_id=book_id, chapter_id=chapter_ids[1], chapter_idx=1))
+        await session.commit()
+
+        queue = JobQueue(SessionLocal, concurrency=1)
+        jobs, skipped = await image_service.prefetch_chapters(
+            session, queue, book_id, [0, 1, 2], per_chapter_max=1
+        )
+        assert skipped == 0
+        assert len(jobs) == 3
+        by_chapter: dict[int, int] = {}
+        for job in jobs:
+            assert job.kind == "image"
+            scene = await session.get(Scene, job.ref_id)
+            assert scene is not None
+            by_chapter[scene.chapter_id] = job.priority
+        assert by_chapter[chapter_ids[0]] == 2  # 当前章之前 → 全书顺序
+        assert by_chapter[chapter_ids[1]] == 0  # 当前章
+        assert by_chapter[chapter_ids[2]] == 1  # 下一章
+
+        # 每章只取 1 张，其余保持 pending
+        scenes = await scene_service.list_for_chapter(session, chapter_ids[1])
+        assert scenes[0].image_status == "queued"
+        assert scenes[1].image_status == "pending"
+
+        # 再跑一次：排队中的不重复入队
+        jobs2, _ = await image_service.prefetch_chapters(
+            session, queue, book_id, [1], per_chapter_max=1
+        )
+        assert jobs2 == []
+
+        # 上限设为 0 = 全关，一条都不排
+        jobs3, skipped3 = await image_service.prefetch_chapters(
+            session, queue, book_id, [0, 1], per_chapter_max=0
+        )
+        assert jobs3 == [] and skipped3 == 2
+
+
+async def test_generate_without_provider_marks_failed_placeholder(client: TestClient):
+    await init_db()
+    async with SessionLocal() as session:
+        await _clear_image_provider(session)
+        book_id, chapter_ids = _make_book(client, "无图服务书")
+        await _add_summary(book_id, chapter_ids[0], SCENES)
+        await scene_service.sync_chapter(session, chapter_ids[0])
+        scene = (await scene_service.list_for_chapter(session, chapter_ids[0]))[0]
+
+        with pytest.raises(AppError) as exc:
+            await image_service.generate_for_scene(session, scene.id)
+        assert exc.value.code == ErrorCode.CAPABILITY_MISSING
+        assert exc.value.retryable is False
+
+        await session.refresh(scene)
+        assert scene.image_status == "failed"
+        assert scene.error
+        assert scene.image_path == ""
+
+
+def test_scene_api_and_image_endpoints(client: TestClient):
+    book = client.post(
+        "/api/books", files={"file": ("插图接口书.txt", NOVEL.encode(), "text/plain")}
+    ).json()
+    chapters = client.get(f"/api/books/{book['id']}/chapters").json()
+    first = chapters[0]
+
+    # 没有摘要 → 场景为空，但接口本身可用，并如实报告图像能力
+    empty = client.get(f"/api/books/{book['id']}/chapters/0/scenes")
+    assert empty.status_code == 200
+    body = empty.json()
+    assert body["scenes"] == []
+    assert body["provider"]["state"] in ("missing", "ready", "degraded")
+
+    # 塞一条摘要 → 再读就有场景卡
+    with sqlite3.connect(paths.db_path()) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO chapter_summaries (chapter_id, book_id, summary, scenes_json) "
+            "VALUES (?, ?, '摘要', ?)",
+            (first["id"], book["id"], json.dumps(SCENES, ensure_ascii=False)),
+        )
+        conn.commit()
+
+    listed = client.get(f"/api/books/{book['id']}/chapters/0/scenes").json()
+    assert len(listed["scenes"]) == 2
+    scene_id = listed["scenes"][0]["id"]
+    assert listed["scenes"][0]["image_status"] == "pending"
+    assert listed["scenes"][0]["image_url"] is None
+
+    # 改文案与提示词
+    edited = client.patch(
+        f"/api/scenes/{scene_id}",
+        json={"beat": "改过的画面", "prompt": "edited prompt"},
+    )
+    assert edited.status_code == 200
+    assert edited.json()["beat"] == "改过的画面"
+
+    # 没生成过图 → 取图和导出都是 404，而不是 500
+    assert client.get(f"/api/scenes/{scene_id}/image/file").status_code == 404
+    assert client.get(f"/api/books/{book['id']}/images/export").status_code == 404
+
+    # 状态接口能数清场景
+    status = client.get(f"/api/books/{book['id']}/images/status").json()
+    assert status["total"] >= 2
+    assert status["pending"] >= 2
+
+
+def test_prompt_tiers_and_stable_seed():
+    base = "a foggy mountain path"
+    ambient = prompt_builder.build(base, tier="ambient")
+    assert "no close-up faces" in ambient
+    reference = prompt_builder.build(base, tier="reference")
+    assert "reference image" in reference
+    assert prompt_builder.stable_seed(9, "scene-1") == prompt_builder.stable_seed(9, "scene-1")
+    assert prompt_builder.stable_seed(9, "scene-1") != prompt_builder.stable_seed(9, "scene-2")
+
+
+def test_capability_inference_is_conservative():
+    from app.providers import image as image_provider
+
+    caps = image_provider.infer_capabilities(["moss-image-1", "moss-image-1-up"])
+    assert caps["text_to_image"] is True
+    assert caps["reference_lock"] is False  # 探不出来，必须用户勾
+    assert image_provider.infer_capabilities(["qwen-image-edit"])["image_edit"] is True
+
+
+async def test_export_zip_contains_manifest(client: TestClient):
+    await init_db()
+    async with SessionLocal() as session:
+        await _clear_image_provider(session)
+        book_id, chapter_ids = _make_book(client, "导出书")
+        await _add_summary(book_id, chapter_ids[0], SCENES)
+        await scene_service.sync_chapter(session, chapter_ids[0])
+        scenes = await scene_service.list_for_chapter(session, chapter_ids[0])
+
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+        target = paths.images_dir() / str(book_id)
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "a.png").write_bytes(png)
+
+        scenes[0].image_status = "ready"
+        scenes[0].image_path = f"images/{book_id}/a.png"
+        session.add(
+            ImageAsset(
+                scene_id=scenes[0].id,
+                book_id=book_id,
+                path=f"images/{book_id}/a.png",
+                model="fake",
+                is_current=True,
+            )
+        )
+        await session.commit()
+
+        data, filename = await image_service.export_zip(session, book_id)
+        assert filename.endswith(".zip")
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            names = zf.namelist()
+            assert "manifest.json" in names
+            manifest = json.loads(zf.read("manifest.json"))
+            assert manifest["count"] == 1
+            assert manifest["images"][0]["chapter_idx"] == 0
+
+
+def test_image_job_limits_are_one():
+    # 本地 GPU 任务必须串行（需求 §3.9）：这条是硬约束，不是调优参数
+    assert DEFAULT_KIND_LIMITS["image"] == 1

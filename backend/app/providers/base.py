@@ -196,6 +196,101 @@ async def request_json(
     raise last_error
 
 
+async def request_bytes(
+    spec: ProviderSpec,
+    url: str,
+    *,
+    method: str = "GET",
+    params: dict[str, Any] | None = None,
+) -> tuple[bytes, str]:
+    """取一份二进制资源（图片 URL、音频文件），返回 (内容, content-type)。
+
+    和 `request_json` 一样走统一出口与重试，绝不自己 new 客户端（AGENTS.md §4.5）。
+    """
+    headers = {}
+    if spec.api_key:
+        headers["Authorization"] = f"Bearer {spec.api_key}"
+
+    last_error: AppError | None = None
+    for attempt in range(1, _MAX_ATTEMPTS + 1):
+        try:
+            resp = await _http().request(
+                method,
+                url,
+                headers=headers,
+                params=params,
+                timeout=httpx.Timeout(spec.timeout, connect=10.0),
+            )
+        except httpx.TimeoutException:
+            last_error = _unavailable(spec, "下载超时")
+            logger.warning("%s 下载超时（第 %d 次）", _describe(spec), attempt)
+        except httpx.HTTPError as exc:
+            last_error = _unavailable(spec, f"下载失败（{type(exc).__name__}）")
+            logger.warning(
+                "%s 下载失败（第 %d 次）：%s", _describe(spec), attempt, type(exc).__name__
+            )
+        else:
+            if resp.status_code < 400:
+                return resp.content, resp.headers.get("content-type", "")
+            last_error = _translate_status(spec, resp)
+            if not last_error.retryable:
+                raise last_error
+
+        if attempt < _MAX_ATTEMPTS:
+            await asyncio.sleep(_BACKOFF_BASE * (2 ** (attempt - 1)))
+
+    assert last_error is not None
+    raise last_error
+
+
+async def request_multipart(
+    spec: ProviderSpec,
+    url: str,
+    *,
+    data: dict[str, str],
+    files: dict[str, tuple[str, bytes, str]],
+) -> Any:
+    """multipart 上传（图生图 / 参考图）。返回解析后的 JSON。"""
+    headers = {}
+    if spec.api_key:
+        headers["Authorization"] = f"Bearer {spec.api_key}"
+
+    last_error: AppError | None = None
+    for attempt in range(1, _MAX_ATTEMPTS + 1):
+        try:
+            resp = await _http().post(
+                url,
+                headers=headers,
+                data=data,
+                files=files,
+                timeout=httpx.Timeout(spec.timeout, connect=10.0),
+            )
+        except httpx.TimeoutException:
+            last_error = _unavailable(spec, "上传超时")
+        except httpx.HTTPError as exc:
+            last_error = _unavailable(spec, f"上传失败（{type(exc).__name__}）")
+        else:
+            if resp.status_code < 400:
+                try:
+                    return resp.json()
+                except ValueError as exc:
+                    raise AppError(
+                        ErrorCode.PROVIDER_BAD_RESPONSE,
+                        f"{spec.kind} 服务返回的不是合法 JSON，无法解析。",
+                        status_code=502,
+                        detail=_snippet(resp),
+                    ) from exc
+            last_error = _translate_status(spec, resp)
+            if not last_error.retryable:
+                raise last_error
+
+        if attempt < _MAX_ATTEMPTS:
+            await asyncio.sleep(_BACKOFF_BASE * (2 ** (attempt - 1)))
+
+    assert last_error is not None
+    raise last_error
+
+
 async def stream_json(
     spec: ProviderSpec,
     method: str,

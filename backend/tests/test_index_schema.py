@@ -27,6 +27,8 @@ EXPECTED_TABLES = {
     "task_jobs",
     "reading_progress",
     "providers",
+    "scenes",
+    "image_assets",
 }
 
 EXPECTED_BOOK_COLUMNS = {

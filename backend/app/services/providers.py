@@ -141,6 +141,10 @@ def to_out(provider: Provider) -> ProviderOut:
 def to_spec(provider: Provider) -> ProviderSpec:
     extra = _loads(provider.extra_json)
     context_window, max_output_tokens = _limits(extra)
+    # 单价单独存一列，但调用方（成本预估）只拿到 spec，所以并进 extra 一起给出去
+    pricing = _loads(provider.pricing_json)
+    if pricing:
+        extra["pricing"] = pricing
     return ProviderSpec(
         kind=provider.kind,
         protocol=provider.protocol,

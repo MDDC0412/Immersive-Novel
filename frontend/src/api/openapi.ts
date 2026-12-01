@@ -470,6 +470,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{book_id}/characters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Characters
+         * @description 这本书的角色卡（来自索引期抽取的 entities）。
+         */
+        get: operations["list_characters_api_books__book_id__characters_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/characters/{entity_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Character
+         * @description 改角色卡：外貌描述与固定 seed。seed 传 null = 回到按名字派生。
+         */
+        patch: operations["update_character_api_characters__entity_id__patch"];
+        trace?: never;
+    };
+    "/api/scenes/{scene_id}/cast": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Scene Cast
+         * @description 手动指定某一幕的出场角色；`locked=false` 回到自动识别。
+         */
+        patch: operations["update_scene_cast_api_scenes__scene_id__cast_patch"];
+        trace?: never;
+    };
     "/api/books/{book_id}/chapters/{idx}/scenes": {
         parameters: {
             query?: never;
@@ -710,6 +770,38 @@ export interface components {
             parsing: components["schemas"]["ParsingInfo"];
             auth: components["schemas"]["AuthInfo"];
         };
+        /** CastMemberOut */
+        CastMemberOut: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+        };
+        /** CastOut */
+        CastOut: {
+            /** Scene Id */
+            scene_id: number;
+            /**
+             * Locked
+             * @default false
+             */
+            locked: boolean;
+            /** Cast */
+            cast?: components["schemas"]["CastMemberOut"][];
+        };
+        /**
+         * CastUpdate
+         * @description `locked=true` 时以 `entity_ids` 为准；`locked=false` 回到自动识别。
+         */
+        CastUpdate: {
+            /**
+             * Locked
+             * @default true
+             */
+            locked: boolean;
+            /** Entity Ids */
+            entity_ids?: number[];
+        };
         /** ChapterDetail */
         ChapterDetail: {
             /** Id */
@@ -756,6 +848,49 @@ export interface components {
             char_count: number;
             /** Split Source */
             split_source: string;
+        };
+        /** CharacterListOut */
+        CharacterListOut: {
+            /** Book Id */
+            book_id: number;
+            /** Items */
+            items?: components["schemas"]["CharacterOut"][];
+        };
+        /**
+         * CharacterOut
+         * @description 一条角色卡。`appearance` 用英文写，选「角色卡」档位时拼进提示词。
+         */
+        CharacterOut: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** Aliases */
+            aliases?: string[];
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Appearance
+             * @default
+             */
+            appearance: string;
+            /** Seed */
+            seed: number;
+            /**
+             * Seed Locked
+             * @default false
+             */
+            seed_locked: boolean;
+        };
+        /** CharacterUpdate */
+        CharacterUpdate: {
+            /** Appearance */
+            appearance?: string | null;
+            /** Seed */
+            seed?: number | null;
         };
         /** ChatIn */
         ChatIn: {
@@ -1637,6 +1772,13 @@ export interface components {
              * @default 0
              */
             attempts: number;
+            /** Cast */
+            cast?: components["schemas"]["CastMemberOut"][];
+            /**
+             * Cast Locked
+             * @default false
+             */
+            cast_locked: boolean;
         };
         /**
          * SceneUpdate
@@ -2959,6 +3101,107 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CostEstimateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_characters_api_books__book_id__characters_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                book_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_character_api_characters__entity_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entity_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CharacterUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_scene_cast_api_scenes__scene_id__cast_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scene_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CastUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CastOut"];
                 };
             };
             /** @description Validation Error */

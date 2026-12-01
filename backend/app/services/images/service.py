@@ -33,6 +33,7 @@ from app.providers import image as image_provider
 from app.providers.base import ProviderSpec
 from app.providers.image import ImageResult
 from app.services import providers as provider_service
+from app.services.images import cast as cast_service
 from app.services.images import prompt as prompt_builder
 from app.services.images import scenes as scene_service
 from app.workers.queue import JobQueue
@@ -281,16 +282,24 @@ async def generate_for_scene(
     await session.commit()
 
     tier = resolve_tier(state.provider, tier)
-    text = prompt_builder.build(scene.prompt, tier=tier, style=scene.style)
+    # 角色卡：只有 character / reference 档位才需要「这一幕有谁」
+    members: list[cast_service.CastMember] = []
+    if tier in ("character", "reference"):
+        members = await cast_service.resolve_cast(session, scene)
+    people = [(m.name, m.appearance) for m in members]
+    text = prompt_builder.build(scene.prompt, tier=tier, style=scene.style, cast=people)
     reference: bytes | None = None
     if tier == "reference":
         reference = await _load_reference(session, scene)
         if reference is None:
             # 支持参考图锁定但眼下没有可参考的图 → 降级到角色卡，不失败
             tier = "character"
-            text = prompt_builder.build(scene.prompt, tier=tier, style=scene.style)
+            text = prompt_builder.build(scene.prompt, tier=tier, style=scene.style, cast=people)
     seed = scene.seed
-    if seed is None and tier == "character":
+    if seed is None and members:
+        # 同一幕同一批角色 → 同一个 seed，换角色就换脸
+        seed = cast_service.combine_seed(scene.book_id, members)
+    elif seed is None and tier == "character":
         seed = prompt_builder.stable_seed(scene.book_id, f"scene-{scene.id}")
 
     flags = caps(state.provider)

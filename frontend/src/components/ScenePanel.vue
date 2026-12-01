@@ -4,6 +4,7 @@ import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 
 import { imagesApi, type ImageProvider, type ImageStatus, type SceneOut } from "@/api/images";
+import { charactersApi, type Character } from "@/api/characters";
 
 /**
  * 场景卡抽屉：把「这一章该画哪几幕」摊开给用户看。
@@ -64,6 +65,56 @@ const form = reactive({
 const busy = ref(false);
 const editingId = ref<number | null>(null);
 const draft = reactive({ beat: "", prompt: "" });
+
+// ---- 角色卡 / 每幕出场角色 ----
+const characters = ref<Character[]>([]);
+const castEditingId = ref<number | null>(null);
+const castSelection = ref<number[]>([]);
+const castQuery = ref("");
+
+const filteredCharacters = computed(() => {
+  const keyword = castQuery.value.trim().toLowerCase();
+  if (!keyword) return characters.value;
+  return characters.value.filter(
+    (item) =>
+      item.name.toLowerCase().includes(keyword) ||
+      (item.aliases ?? []).some((alias) => alias.toLowerCase().includes(keyword)),
+  );
+});
+
+function openCastEditor(scene: SceneOut) {
+  castEditingId.value = scene.id;
+  castQuery.value = "";
+  castSelection.value = (scene.cast ?? []).map((member) => member.id);
+}
+
+function toggleCast(id: number) {
+  const index = castSelection.value.indexOf(id);
+  if (index >= 0) castSelection.value.splice(index, 1);
+  else castSelection.value.push(id);
+}
+
+async function saveCast(scene: SceneOut, locked: boolean) {
+  try {
+    await charactersApi.setCast(scene.id, {
+      locked,
+      entity_ids: locked ? castSelection.value : [],
+    });
+    castEditingId.value = null;
+    ElMessage.success(locked ? "已按手动名单生成" : "已回到自动识别");
+    emit("refresh");
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : "保存出场角色失败");
+  }
+}
+
+async function loadCharacters() {
+  try {
+    characters.value = (await charactersApi.list(props.bookId)).items ?? [];
+  } catch {
+    characters.value = [];
+  }
+}
 
 /** 参考图锁定要服务同时支持改图与锁参考图；做不到就禁用，别让用户选了再降级。 */
 const referenceAvailable = computed(
@@ -188,6 +239,8 @@ async function exportZip() {
     ElMessage.error(err instanceof Error ? err.message : "导出失败");
   }
 }
+
+void loadCharacters();
 </script>
 
 <template>
@@ -219,6 +272,14 @@ async function exportZip() {
       <p class="muted small">
         第 {{ chapterIdx + 1 }} 章《{{ chapterTitle }}》有 {{ scenes.length }} 个场景
       </p>
+      <div class="row-between bg-row">
+        <span class="muted small">
+          角色卡：{{ characters.length }} 个角色（外貌 + 固定 seed，选「角色卡」档位时用）
+        </span>
+        <button class="ghost-btn" @click="router.push(`/books/${bookId}/cast`)">
+          管理角色卡 →
+        </button>
+      </div>
       <div class="row-between bg-row">
         <span class="muted small">仅图片背景：打开后才用插图当背景，直到下一个钩子换图</span>
         <button
@@ -318,6 +379,37 @@ async function exportZip() {
 
         <p class="beat">{{ scene.beat || "（这一幕没有文案）" }}</p>
         <p v-if="scene.error" class="warn-text small">{{ scene.error }}</p>
+
+        <div class="cast-line">
+          <span class="muted small">出场：</span>
+          <span v-if="!(scene.cast ?? []).length" class="muted small">（自动识别为空）</span>
+          <span v-for="member in scene.cast ?? []" :key="member.id" class="cast-chip">
+            {{ member.name }}
+          </span>
+          <span v-if="scene.cast_locked" class="cast-lock">手动</span>
+          <button class="ghost-btn" @click="openCastEditor(scene)">调整</button>
+        </div>
+
+        <div v-if="castEditingId === scene.id" class="cast-editor">
+          <input v-model="castQuery" type="search" placeholder="搜索角色名 / 别名" />
+          <div class="cast-list">
+            <label v-for="item in filteredCharacters" :key="item.id" class="cast-item">
+              <input
+                type="checkbox"
+                :checked="castSelection.includes(item.id)"
+                @change="toggleCast(item.id)"
+              />
+              <span>{{ item.name }}</span>
+              <span v-if="item.appearance" class="muted small">· 已填外貌</span>
+            </label>
+            <p v-if="!filteredCharacters.length" class="muted small">没有匹配的角色。</p>
+          </div>
+          <div class="actions">
+            <button class="primary" @click="saveCast(scene, true)">按这份名单</button>
+            <button class="ghost-btn" @click="saveCast(scene, false)">恢复自动</button>
+            <button class="ghost-btn" @click="castEditingId = null">取消</button>
+          </div>
+        </div>
 
         <div class="actions">
           <button class="ghost-btn" @click="openEdit(scene)">提示词</button>
@@ -548,6 +640,59 @@ async function exportZip() {
 .veil-row input[type="range"] {
   width: 100%;
   accent-color: var(--accent-2);
+}
+.cast-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.cast-chip {
+  font-size: 12px;
+  color: var(--fg-2);
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-pill);
+  padding: 1px 8px;
+}
+.cast-lock {
+  font-size: var(--fs-micro);
+  color: var(--accent);
+  letter-spacing: 0.1em;
+}
+.cast-editor {
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-sm);
+  padding: var(--sp-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.cast-editor input[type="search"] {
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  font-size: 12px;
+}
+.cast-list {
+  max-height: 180px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cast-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--fg-2);
+  cursor: pointer;
+}
+.cast-item input[type="checkbox"] {
+  width: auto;
 }
 .primary {
   border-color: var(--accent-2);

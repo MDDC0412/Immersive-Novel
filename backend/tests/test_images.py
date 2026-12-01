@@ -28,6 +28,7 @@ from app.db.models import (
 from app.db.session import SessionLocal, init_db
 from app.main import app
 from app.schemas.providers import ProviderIn
+from app.services.images import cast as cast_service
 from app.services.images import prompt as prompt_builder
 from app.services.images import scenes as scene_service
 from app.services.images import service as image_service
@@ -345,6 +346,108 @@ async def test_prefetch_carries_tier_in_job_payload(client: TestClient):
     payload = json.loads(jobs[0].payload_json)
     assert payload["tier"] == "character"
     assert payload["aspect_ratio"] == "16:9"
+
+
+def test_detect_cast_orders_by_first_occurrence():
+    """自动识别：谁先在正文里出现谁排在前面，最多 3 个。"""
+    from app.db.models import Entity
+
+    han = Entity(id=1, canonical_name="韩立", appearance="")
+    doctor = Entity(id=2, canonical_name="墨大夫", appearance="")
+    other = Entity(id=3, canonical_name="路人", appearance="")
+    aliases = {2: ["大夫"]}
+    found = cast_service.detect_in_text(
+        "大夫走进来，韩立抬头看了看。", [han, doctor, other], aliases
+    )
+    assert [entity.id for entity in found] == [2, 1]
+
+    # 实体表里混着书名/计划，不该进「角色」名单
+    from app.db.models import Entity as EntityRow
+
+    book = EntityRow(id=9, canonical_name="《三体》", description="一本科幻小说")
+    plan = EntityRow(id=10, canonical_name="红岸工程", description="绝密计划")
+    clean = cast_service.detect_in_text(
+        "《三体》里写到了红岸工程，韩立也在。", [book, plan, han], {}
+    )
+    assert [entity.canonical_name for entity in clean] == ["韩立"]
+
+    many = [Entity(id=index, canonical_name=f"角色{index}", appearance="") for index in range(6)]
+    text = "".join(entity.canonical_name for entity in many)
+    assert len(cast_service.detect_in_text(text, many, {})) == 3
+
+
+async def test_character_cards_and_manual_cast(client: TestClient):
+    """角色卡可改外貌/seed；每幕可手动指定出场角色并覆盖自动识别。"""
+    from sqlalchemy import select
+
+    from app.db.models import Entity, EntityAlias
+
+    await init_db()
+    book_id, chapter_ids = _make_book(client, "角色书")
+    await _add_summary(book_id, chapter_ids[0], SCENES)
+
+    async with SessionLocal() as session:
+        entity = Entity(
+            book_id=book_id,
+            canonical_name="韩立",
+            description="主角",
+            appearance="a young man in a grey robe",
+            image_seed=123456,
+        )
+        session.add(entity)
+        await session.flush()
+        session.add(EntityAlias(entity_id=entity.id, book_id=book_id, alias="立儿"))
+        await session.commit()
+        entity_id = entity.id
+
+    cards = client.get(f"/api/books/{book_id}/characters").json()
+    card = next(item for item in cards["items"] if item["id"] == entity_id)
+    assert card["appearance"] == "a young man in a grey robe"
+    assert card["seed"] == 123456 and card["seed_locked"] is True
+
+    edited = client.patch(
+        f"/api/characters/{entity_id}",
+        json={"appearance": "a tall swordsman in worn white robes", "seed": None},
+    ).json()
+    assert "swordsman" in edited["appearance"]
+    assert edited["seed_locked"] is False  # seed 传 null = 回到按名字派生
+
+    listed = client.get(f"/api/books/{book_id}/chapters/0/scenes").json()["scenes"]
+    scene_id = listed[0]["id"]
+
+    casted = client.patch(
+        f"/api/scenes/{scene_id}/cast",
+        json={"locked": True, "entity_ids": [entity_id]},
+    ).json()
+    assert casted["locked"] is True
+    assert [member["name"] for member in casted["cast"]] == ["韩立"]
+
+    after = client.get(f"/api/books/{book_id}/chapters/0/scenes").json()["scenes"]
+    first = next(item for item in after if item["id"] == scene_id)
+    assert first["cast_locked"] is True
+    assert [member["name"] for member in first["cast"]] == ["韩立"]
+
+    # 解除锁定：回到自动识别（这一幕正文里没有「韩立」，所以为空）
+    client.patch(f"/api/scenes/{scene_id}/cast", json={"locked": False})
+    async with SessionLocal() as session:
+        from app.db.models import Scene
+
+        scene = await session.get(Scene, scene_id)
+        assert scene is not None and scene.cast_locked is False
+        assert list(await session.scalars(select(Entity).where(Entity.book_id == book_id)))
+
+
+def test_character_prompt_includes_appearance():
+    text = prompt_builder.build(
+        "a foggy mountain path",
+        tier="character",
+        cast=[("韩立", "a young man in a grey robe"), ("墨大夫", "")],
+    )
+    assert "Characters:" in text
+    assert "韩立 — a young man in a grey robe" in text
+    assert "墨大夫 — 墨大夫" in text  # 没填外貌就退回名字
+    ambient = prompt_builder.build("x", tier="ambient", cast=[("韩立", "y")])
+    assert "Characters:" not in ambient  # 氛围档明确不画人脸
 
 
 def test_image_job_limits_are_one():

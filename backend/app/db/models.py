@@ -278,6 +278,8 @@ class Scene(Base):
     image_status: Mapped[str] = mapped_column(String(12), default="pending")
     error: Mapped[str] = mapped_column(Text, default="")
     attempts: Mapped[int] = mapped_column(Integer, default=0)
+    # 出场角色是否以 scene_cast 为准（否则按正文自动识别）
+    cast_locked: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -306,8 +308,25 @@ class ImageAsset(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class SceneCast(Base):
+    """某一幕手动指定的出场角色（只有 `Scene.cast_locked=1` 时生效）。"""
+
+    __tablename__ = "scene_cast"
+
+    scene_id: Mapped[int] = mapped_column(
+        ForeignKey("scenes.id", ondelete="CASCADE"), primary_key=True
+    )
+    entity_id: Mapped[int] = mapped_column(
+        ForeignKey("entities.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+
+
 class Entity(Base):
-    """人物 / 组织。source: llm（模型抽取）| rule（规则兜底）。"""
+    """人物 / 组织。source: llm（模型抽取）| rule（规则兜底）。
+
+    `appearance` / `image_seed` 是 M4 的角色卡：英文外貌描述 + 固定 seed，
+    选「角色卡」档位时拼进生图提示词（seed 空 = 按名字稳定派生）。
+    """
 
     __tablename__ = "entities"
 
@@ -317,6 +336,8 @@ class Entity(Base):
     )
     canonical_name: Mapped[str] = mapped_column(String(120), nullable=False)
     description: Mapped[str] = mapped_column(Text, default="")
+    appearance: Mapped[str] = mapped_column(Text, default="")
+    image_seed: Mapped[int | None] = mapped_column(Integer, nullable=True)
     first_chapter_id: Mapped[int | None] = mapped_column(
         ForeignKey("chapters.id", ondelete="SET NULL"), nullable=True
     )

@@ -19,6 +19,7 @@ from app.core.errors import AppError, ErrorCode
 from app.db.models import Book, Chapter, ImageAsset, ReadingProgress, Scene
 from app.db.session import get_session
 from app.schemas.images import (
+    CastMemberOut,
     ImageProviderOut,
     ImageStatusOut,
     PrefetchRequest,
@@ -29,6 +30,7 @@ from app.schemas.images import (
     SceneUpdate,
 )
 from app.services import library
+from app.services.images import cast as cast_service
 from app.services.images import scenes as scene_service
 from app.services.images import service as image_service
 from app.workers.queue import JobQueue
@@ -58,7 +60,7 @@ def _provider_out(state: image_service.ProviderState) -> ImageProviderOut:
     )
 
 
-def _to_out(scene: Scene) -> SceneOut:
+def _to_out(scene: Scene, members: list[cast_service.CastMember] | None = None) -> SceneOut:
     ready = bool(scene.image_path) and scene.image_status == "ready"
     return SceneOut(
         id=scene.id,
@@ -74,6 +76,8 @@ def _to_out(scene: Scene) -> SceneOut:
         image_url=f"/api/scenes/{scene.id}/image/file?v={scene.attempts}" if ready else None,
         error=scene.error,
         attempts=scene.attempts,
+        cast=[CastMemberOut(id=member.id, name=member.name) for member in members or []],
+        cast_locked=bool(scene.cast_locked),
     )
 
 
@@ -86,13 +90,14 @@ async def list_scenes(
     # 新摘要跑完可能带新场景：读之前同步一次，避免「库里明明有摘要但场景卡是空的」
     await scene_service.sync_chapter(session, chapter.id)
     items = await scene_service.list_for_chapter(session, chapter.id)
+    casts = await cast_service.resolve_casts(session, book_id, items)
     state = await image_service.current_provider(session)
     return SceneListOut(
         book_id=book_id,
         chapter_idx=chapter.idx,
         chapter_title=chapter.title,
         provider=_provider_out(state),
-        scenes=[_to_out(item) for item in items],
+        scenes=[_to_out(item, casts.get(item.id, [])) for item in items],
     )
 
 
@@ -113,7 +118,8 @@ async def update_scene(
         scene.seed = payload.seed
     await session.commit()
     await session.refresh(scene)
-    return _to_out(scene)
+    members = await cast_service.resolve_cast(session, scene)
+    return _to_out(scene, members)
 
 
 @router.post(

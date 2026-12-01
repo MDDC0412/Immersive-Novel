@@ -29,6 +29,7 @@ EXPECTED_TABLES = {
     "providers",
     "scenes",
     "image_assets",
+    "scene_cast",
 }
 
 EXPECTED_BOOK_COLUMNS = {
@@ -70,6 +71,13 @@ async def test_books_gains_catalog_layer_columns():
     await init_db()
     missing = EXPECTED_BOOK_COLUMNS - _columns("books")
     assert not missing, f"books 缺列：{sorted(missing)}"
+
+
+async def test_cast_columns_exist():
+    """M4 角色卡：entities 多了外貌/seed，scenes 多了「手动锁定」标记。"""
+    await init_db()
+    assert {"appearance", "image_seed"} <= _columns("entities")
+    assert "cast_locked" in _columns("scenes")
 
 
 def test_deleting_book_cascades_to_chunks_and_index_rows(client):

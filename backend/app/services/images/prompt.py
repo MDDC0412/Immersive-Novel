@@ -40,9 +40,26 @@ def stable_seed(book_id: int, entity_key: str) -> int:
     return int.from_bytes(digest[:4], "big") % (2**31 - 1)
 
 
-def build(prompt: str, *, tier: str = "ambient", style: str = "") -> str:
-    """拼接最终提示词；未知档位按 ambient 处理（降级不报错）。"""
+def build(
+    prompt: str,
+    *,
+    tier: str = "ambient",
+    style: str = "",
+    cast: list[tuple[str, str]] | None = None,
+) -> str:
+    """拼接最终提示词；未知档位按 ambient 处理（降级不报错）。
+
+    `cast` 是「角色名 + 英文外貌描述」；只有 character / reference 档位才拼进去
+    （ambient 明确不画人脸，拼了反而容易出人脸）。
+    """
     head = ", ".join(part for part in ((prompt or "").strip(), (style or "").strip()) if part)
+    people = ""
+    if tier in ("character", "reference") and cast:
+        lines = []
+        for name, appearance in cast:
+            detail = appearance.strip() or name
+            lines.append(f"{name} — {detail}")
+        people = "Characters: " + "; ".join(lines) + ". "
     suffix = _SUFFIX.get(tier, _SUFFIX["ambient"])
-    text = f"{head}. {suffix}" if head else suffix
+    text = f"{head}. {people}{suffix}" if head else f"{people}{suffix}"
     return text[:_MAX_PROMPT_CHARS]

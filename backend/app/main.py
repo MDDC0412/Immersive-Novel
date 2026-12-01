@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api import books as books_api
+from app.api import characters as characters_api
 from app.api import chat as chat_api
 from app.api import cost as cost_api
 from app.api import images as images_api
@@ -98,6 +99,7 @@ app.include_router(indexing_api.router)
 app.include_router(search_api.router)
 app.include_router(chat_api.router)
 app.include_router(cost_api.router)
+app.include_router(characters_api.router)
 app.include_router(images_api.router)
 app.include_router(system_api.router)
 

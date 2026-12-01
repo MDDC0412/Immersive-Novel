@@ -19,6 +19,11 @@ AspectRatio = Literal["16:9", "3:2", "1:1", "2:3"]
 ImageTier = Literal["auto", "ambient", "character", "reference"]
 
 
+class CastMemberOut(BaseModel):
+    id: int
+    name: str
+
+
 class SceneOut(BaseModel):
     id: int
     chapter_id: int
@@ -34,6 +39,9 @@ class SceneOut(BaseModel):
     image_url: str | None = None
     error: str = ""
     attempts: int = 0
+    # 这一幕的出场角色（手动覆盖优先，否则按正文自动识别）
+    cast: list[CastMemberOut] = Field(default_factory=list)
+    cast_locked: bool = False
 
 
 class ImageProviderOut(BaseModel):

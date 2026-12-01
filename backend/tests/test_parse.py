@@ -33,6 +33,41 @@ def test_txt_gbk_is_decoded(tmp_path):
     assert "锟" not in doc.text
 
 
+def test_large_gbk_file_is_decoded_without_detector_help():
+    """大文件 GBK 必须能解对——这是《三体》实测踩到的坑。
+
+    当时只把前 512KB 交给 charset-normalizer，它返回 None，代码退回 UTF-8
+    把 GBK 字节硬解成乱码，整本书（92 万字）作废。所以现在不依赖探测库也能走通：
+    严格 UTF-8 失败 → 严格 GB18030 + 汉字比例校验。
+    """
+    padding = "　　这一段用来把文件撑大，模拟真实小说的体量。\n" * 20000
+    raw = (CN_TEXT + "\n" + padding).encode("gbk")
+    assert len(raw) > 512 * 1024, "样本要超过旧代码的 512KB 探测窗口才有意义"
+
+    text = decode_bytes(raw)
+    assert "雾就浓了" in text
+    assert text.count("\ufffd") == 0, "出现了替换符，说明解码错了"
+    assert "这一段用来把文件撑大" in text
+
+
+def test_latin_text_is_not_forced_into_gb18030():
+    """西文不能被 GB18030 硬套成乱码（汉字比例校验就是防这个）。"""
+    raw = ("Le Petit Prince. " * 50).encode("cp1252")
+    text = decode_bytes(raw)
+    assert "Le Petit Prince" in text
+
+
+def test_title_strips_book_marks():
+    """首行自带书名号时不能再套一层，否则界面出现《《三体》…》。"""
+    raw = "《三体》（实体校对版1-3全本）作者：刘慈欣\n\n正文开始。".encode()
+    text = decode_bytes(raw)
+    from app.services.ingest.dispatch import _guess_title_from_text
+
+    title = _guess_title_from_text(text, "兜底书名")
+    assert not title.startswith("《")
+    assert "三体" in title
+
+
 def test_txt_utf8_bom(tmp_path):
     p = tmp_path / "bom.txt"
     p.write_bytes(b"\xef\xbb\xbf" + CN_TEXT.encode("utf-8"))

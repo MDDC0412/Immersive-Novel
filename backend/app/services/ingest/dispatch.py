@@ -54,21 +54,60 @@ def _error(message: str, *, detail: str | None = None) -> AppError:
 # 纯文本 / Markdown
 # --------------------------------------------------------------------------- #
 def decode_bytes(raw: bytes) -> str:
-    """识别编码并解码。国内小说 txt 里 GBK / GB18030 极其常见。"""
+    """识别编码并解码。国内小说 txt 里 GBK / GB18030 极其常见。
+
+    顺序（踩过坑：只把前 512KB 交给 charset-normalizer，它会在《三体》这种书上
+    返回 None，然后代码退回 UTF-8 把 GBK 字节硬解成乱码，正文全废）：
+
+    1. 有 BOM 就按 BOM；
+    2. **严格**试 UTF-8 —— GBK 文本几乎不可能通过 UTF-8 严格校验，这一条就能挡掉绝大多数；
+    3. **严格**试 GB18030（GBK 的超集），并校验汉字比例，避免把西文文本误判；
+    4. 以上都不成就交给 charset-normalizer，且喂**整份**字节而不是前 512KB；
+    5. 最后兜底 UTF-8 + 替换符，保证「宁可少量乱码也不让整本书进不来」。
+    """
     if raw.startswith(b"\xef\xbb\xbf"):
         return raw.decode("utf-8-sig", errors="replace")
 
-    guess = from_bytes(raw[: 512 * 1024]).best()
-    encoding = guess.encoding if guess and guess.encoding else "utf-8"
     try:
-        return raw.decode(encoding, errors="replace")
-    except LookupError:
-        return raw.decode("utf-8", errors="replace")
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+
+    try:
+        text = raw.decode("gb18030")
+    except UnicodeDecodeError:
+        text = ""
+    if text and _cjk_ratio(text) >= 0.15:
+        return text
+
+    guess = from_bytes(raw).best()
+    encoding = guess.encoding if guess and guess.encoding else None
+    if encoding:
+        try:
+            return raw.decode(encoding, errors="replace")
+        except LookupError:
+            pass
+    return raw.decode("utf-8", errors="replace")
+
+
+def _cjk_ratio(text: str, sample: int = 20000) -> float:
+    """抽样估算汉字占比。用来判断「解出来的到底是不是中文」。"""
+    head = text[:sample]
+    if not head:
+        return 0.0
+    cjk = sum(1 for char in head if "\u4e00" <= char <= "\u9fff")
+    return cjk / len(head)
 
 
 def _guess_title_from_text(text: str, fallback: str) -> str:
+    """从开头几行猜书名。
+
+    第一行常常本身就写着「《三体》（实体校对版）作者：刘慈欣」这类内容，
+    直接拿去当书名，界面上再套一层书名号就成了「《《三体》…》」。
+    所以先剥掉行首行尾的书名号。
+    """
     for line in text.split("\n")[:5]:
-        s = line.strip().lstrip("#").strip()
+        s = line.strip().lstrip("#").strip().strip("《》").strip()
         if 2 <= len(s) <= 30 and not s.endswith(("。", "！", "？", "…", "，", "；")):
             return s
     return fallback

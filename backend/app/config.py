@@ -12,10 +12,15 @@ from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# 仓库根 = backend/app/config.py 往上三层。.env 一直放仓库根（见 .gitignore 与 docker-compose），
+# 但后端通常是从 backend/ 目录启动的，pydantic-settings 默认只按 CWD 找 .env，
+# 结果就是「配置文件明明在，却一个值都没读到」。这里两个位置都读，CWD 的优先。
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=(REPO_ROOT / ".env", ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
@@ -56,7 +61,19 @@ class Settings(BaseSettings):
 
     @property
     def data_dir(self) -> Path:
-        return self.app_data_dir.resolve()
+        """数据根目录：uploads / audio / images / app.db / .secret.key 都在其下。
+
+        相对路径一律**相对仓库根**解析，不相对进程 CWD。
+        否则「从 backend/ 启动」和「从仓库根启动」会各自产生一份 data/，
+        备份、Docker 挂载、删书清理就全对不上了（踩过这个坑）。
+        """
+        raw = str(self.app_data_dir).strip()
+        path = Path(raw) if raw else REPO_ROOT / "data"
+        if not path.is_absolute():
+            # 允许 "data" 或 "./data"：统一挂到仓库根下
+            normalized = Path(*[p for p in path.parts if p not in (".", "..")])
+            path = REPO_ROOT / normalized
+        return path.resolve()
 
     @property
     def is_dev(self) -> bool:

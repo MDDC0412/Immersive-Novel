@@ -378,6 +378,33 @@ query
 | 陈平安用剑 | 三体、剑来 | 《剑来》第 1 章 · 0.899 | 换了本书也能选对 |
 | 智子是什么（章号上限 10） | 三体、剑来 | 《三体》第 2 章 · 0.405 | **剧透过滤生效**：只给前 10 章的内容，答案在后文所以分数偏低——这是陪读模式的正常代价 |
 
+### 3.1.8 对话链路与 SSE 契约（M3 ④ 落地）
+
+事件顺序（与 RAG 项目的可视化约定一致，前端右侧面板据此点亮）：
+
+```
+started → step* → retrieval → delta* → citations → done
+                           └─ 没配 LLM 时走 fallback：只给检索列表，不编答案
+```
+
+| 事件 | 载荷 | 说明 |
+|---|---|---|
+| `started` | `{chat_id, message_id}` | 用户消息已落库 |
+| `step` | `{name, label, status, detail, elapsed_ms}` | 与检索层 `Step` 完全一致 |
+| `retrieval` | `{count, chapter_limit, chapter_limit_text, reranked, chapter_layer, degraded}` | 剧透边界如实告诉用户 |
+| `delta` | `{text}` | 增量文本 |
+| `citations` | `{items:[{n, chunk_id, book_id, book_title, chapter_idx, seg_start, seg_end, quote}]}` | 点角标跳原文 |
+| `done` | `{mode, degraded, tokens_in, tokens_out, elapsed_ms}` | `mode ∈ llm \| fallback` |
+
+**实测（《三体》，陪读模式，进度第 3 章）**
+
+| 问题 | 耗时 | tokens | 结果 |
+|---|---|---|---|
+| 汪淼是谁 | 9.6 s | 2463 / 303 | 带 `[1][4][5]` 引用的分点回答 |
+| 他为什么害怕倒计时 | 11.5 s | 2420 / 361 | 追问改写成功；模型答「这段原文里没有提到倒计时……你读到的部分还没到那儿」 |
+
+第二问最能说明事情：**剧透边界生效时，模型会明确承认「没读到」，而不是瞎编**。
+
 ### 3.2 人物与场景
 
 ```sql

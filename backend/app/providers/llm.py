@@ -5,11 +5,12 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from app.core.errors import AppError, ErrorCode
-from app.providers.base import ProviderSpec, request_json
+from app.providers.base import ProviderSpec, request_json, stream_json
 
 # 一条消息的最小形状：{"role": "user"|"system"|"assistant", "content": "..."}
 Message = dict[str, str]
@@ -42,6 +43,7 @@ def build_body(
     max_tokens: int | None = None,
     json_mode: bool = False,
     reasoning: ReasoningLevel = "default",
+    stream: bool = False,
 ) -> dict[str, Any]:
     body: dict[str, Any] = {
         "model": spec.model,
@@ -53,6 +55,10 @@ def build_body(
     if json_mode:
         # 不是所有网关都认这个字段，调用方要能接受它被忽略
         body["response_format"] = {"type": "json_object"}
+    if stream:
+        # 让网关把 usage 一起回传，否则流式时拿不到 token 数
+        body["stream"] = True
+        body["stream_options"] = {"include_usage": True}
 
     # 思考控制是**两套字段**，实测（deepseek-v4.1-flash）：
     #   thinking.type=disabled：7.3s → 3.2s，reasoning token 161 → 126
@@ -122,6 +128,42 @@ async def chat(
         ),
     )
     return parse_chat(body, spec)
+
+
+async def stream_chat(
+    spec: ProviderSpec,
+    messages: list[Message],
+    *,
+    temperature: float = 0.4,
+    max_tokens: int | None = None,
+    reasoning: ReasoningLevel = "default",
+) -> AsyncIterator[tuple[str, Any]]:
+    """流式对话。产出 `("delta", 文本片段)` 与 `("usage", 用量字典)`。
+
+    为什么产出元组而不是只吐文本：用量要跟着最后一块一起回来，
+    否则记账只能靠估算（M5 要精确记账，这一步迟早要有）。
+    """
+    body = build_body(
+        spec,
+        messages,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        reasoning=reasoning,
+        stream=True,
+    )
+    async for chunk in stream_json(spec, "POST", endpoint(spec), payload=body):
+        usage = chunk.get("usage")
+        if isinstance(usage, dict) and usage:
+            yield "usage", usage
+        choices = chunk.get("choices")
+        if not isinstance(choices, list) or not choices:
+            continue
+        delta = choices[0].get("delta") if isinstance(choices[0], dict) else None
+        if not isinstance(delta, dict):
+            continue
+        piece = delta.get("content")
+        if piece:
+            yield "delta", piece
 
 
 def parse_models(body: Any) -> list[str]:

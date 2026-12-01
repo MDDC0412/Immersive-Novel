@@ -10,7 +10,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -91,9 +93,10 @@ def _snippet(resp: httpx.Response, limit: int = 200) -> str:
 
 def _translate_status(spec: ProviderSpec, resp: httpx.Response) -> AppError:
     """把上游状态码翻译成可重试 / 不可重试的 AppError。"""
-    code = resp.status_code
-    snippet = _snippet(resp)
+    return _translate(spec, resp.status_code, _snippet(resp))
 
+
+def _translate(spec: ProviderSpec, code: int, snippet: str) -> AppError:
     if code in (401, 403):
         return AppError(
             ErrorCode.PROVIDER_AUTH_FAILED,
@@ -191,3 +194,53 @@ async def request_json(
 
     assert last_error is not None  # 循环必然要么返回要么设过 last_error
     raise last_error
+
+
+async def stream_json(
+    spec: ProviderSpec,
+    method: str,
+    url: str,
+    *,
+    payload: Any | None = None,
+) -> AsyncIterator[dict[str, Any]]:
+    """逐行读 SSE，产出解析后的 JSON 对象（`data: {...}` 里那个）。
+
+    流式请求不做重试：已经开始往用户那边吐字了，重来一遍会让答案重复。
+    出错就抛 AppError，由上层决定「降级成非流式」还是「直接告诉用户」。
+
+    参数名用 `payload` 而不是 `json`：叫 `json` 会把 `json` 模块遮蔽掉，
+    然后在里面调 `json.loads` 直接炸（踩过）。
+    """
+    headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+    if spec.api_key:
+        headers["Authorization"] = f"Bearer {spec.api_key}"
+
+    try:
+        async with _http().stream(
+            method,
+            url,
+            headers=headers,
+            json=payload,
+            timeout=httpx.Timeout(spec.timeout, connect=10.0),
+        ) as resp:
+            if resp.status_code >= 400:
+                body = (await resp.aread()).decode("utf-8", "replace")[:200]
+                raise _translate(spec, resp.status_code, body)
+
+            async for line in resp.aiter_lines():
+                line = line.strip()
+                if not line or not line.startswith("data:"):
+                    continue
+                payload = line[5:].strip()
+                if payload == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(payload)
+                except ValueError:
+                    continue
+                if isinstance(chunk, dict):
+                    yield chunk
+    except httpx.TimeoutException as exc:
+        raise _unavailable(spec, "流式请求超时") from exc
+    except httpx.HTTPError as exc:
+        raise _unavailable(spec, f"连接失败（{type(exc).__name__}）") from exc

@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api import books as books_api
+from app.api import chat as chat_api
 from app.api import indexing as indexing_api
 from app.api import jobs as jobs_api
 from app.api import progress as progress_api
@@ -88,6 +89,7 @@ app.include_router(providers_api.router)
 app.include_router(jobs_api.router)
 app.include_router(indexing_api.router)
 app.include_router(search_api.router)
+app.include_router(chat_api.router)
 app.include_router(system_api.router)
 
 

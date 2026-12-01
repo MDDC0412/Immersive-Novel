@@ -1,19 +1,20 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 
 import { chatApi, type Chat, type ChatStep, type Citation, type Message } from "@/api/chat";
 import { useCapabilityStore } from "@/stores/capability";
 
 /**
- * 对话面板。书架（全局）和阅读器（陪读）共用同一个组件。
+ * 书灵：书架（全局）与阅读器（陪读）共用的对话面板。
  *
- * 三块内容：① 消息气泡 ② 输入框旁的模式开关 ③ 可展开的执行过程。
+ * 四块：① 消息气泡 ② 输入框旁的模式开关 ③ 可展开的执行过程 ④ 历史记录管理。
  */
 const props = defineProps<{ bookId?: number | null; open: boolean }>();
 const emit = defineEmits<{ close: []; cite: [citation: Citation] }>();
 
 const capability = useCapabilityStore();
+const chats = ref<Chat[]>([]);
 const chat = ref<Chat | null>(null);
 const messages = ref<Message[]>([]);
 const steps = ref<ChatStep[]>([]);
@@ -24,12 +25,17 @@ const liveText = ref("");
 const degraded = ref<string[]>([]);
 const scopeText = ref("");
 const showSteps = ref(false);
+const showHistory = ref(false);
 const listRef = ref<HTMLElement | null>(null);
+
+const hasBook = computed(() => typeof props.bookId === "number");
+const mode = computed(() => chat.value?.mode ?? (hasBook.value ? "companion" : "global"));
+const llmReady = computed(() => capability.snapshot?.providers?.llm?.state === "ready");
 
 /**
  * 抽屉开关用本地 ref + v-model。
  * 踩过：用 `:model-value` 单向绑定时，父组件把 open 置 false、抽屉自己也在关闭，
- * 两边状态对不上，之后再点「对话」打不开（prop 由 true 变 true，没有变化可监听）。
+ * 两边状态对不上，之后再点「书灵」打不开（prop 由 true 变 true，没有变化可监听）。
  */
 const visible = ref(props.open);
 watch(
@@ -40,20 +46,14 @@ watch(visible, (value) => {
   if (!value) emit("close");
 });
 
-const hasBook = computed(() => typeof props.bookId === "number");
-const mode = computed(() => chat.value?.mode ?? (hasBook.value ? "companion" : "global"));
-const llmReady = computed(() => capability.snapshot?.providers?.llm?.state === "ready");
-
 const STEP_MARK: Record<string, string> = { done: "✓", skipped: "·", failed: "✗", running: "…" };
 function mark(status: ChatStep["status"]): string {
   return STEP_MARK[status] ?? "?";
 }
 
 /**
- * 降级原因翻成人话。
- *
- * 这些代码是给程序看的，直接甩给用户等于没说——「chapter_layer」谁知道是什么。
- * `warn` 表示真的出了问题（该提示用户去配置），其余只是「换个办法干」。
+ * 降级原因翻成人话。这些代码是给程序看的，直接甩给用户等于没说。
+ * `warn` 表示真出了问题（该提示去配置），其余只是「换个办法干」。
  */
 const DEGRADED_TEXT: Record<string, { text: string; warn: boolean }> = {
   embed: { text: "没配向量模型，这次只按关键词找", warn: false },
@@ -67,24 +67,91 @@ const DEGRADED_TEXT: Record<string, { text: string; warn: boolean }> = {
   llm: { text: "没配对话模型，只能把原文列给你", warn: true },
   llm_stream_failed: { text: "生成中断了，已保留写出来的部分", warn: true },
 };
-
 const degradedLines = computed(() =>
   degraded.value.map((code) => DEGRADED_TEXT[code] ?? { text: code, warn: false }),
 );
 
-async function ensureChat() {
-  const existing = hasBook.value
+function when(iso: string | null): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/**
+ * 只认 `**加粗**`，不做完整 markdown。
+ *
+ * 不用 v-html：模型输出是不可信内容，塞进 innerHTML 就是 XSS 口子。
+ * 用「切段 + 逐段渲染」既能加粗，又保证一切都是文本节点。
+ */
+function rich(text: string): { bold: boolean; text: string }[] {
+  return text.split("**").map((part, index) => ({ bold: index % 2 === 1, text: part }));
+}
+
+async function loadChats() {
+  chats.value = hasBook.value
     ? await chatApi.list({ bookId: props.bookId ?? undefined })
     : await chatApi.list({ globalOnly: true });
-  if (existing.length) {
-    chat.value = existing[0];
-  } else {
-    chat.value = await chatApi.create(
-      hasBook.value
-        ? { book_id: props.bookId ?? undefined, mode: "companion", title: "陪读" }
-        : { book_id: null, mode: "global", title: "全局对话" },
-    );
+}
+
+async function openChat(target: Chat) {
+  chat.value = target;
+  showHistory.value = false;
+  await reload();
+}
+
+async function ensureChat() {
+  await loadChats();
+  if (chats.value.length) {
+    await openChat(chats.value[0]);
+    return;
   }
+  await createChat();
+}
+
+async function createChat() {
+  const created = await chatApi.create(
+    hasBook.value
+      ? { book_id: props.bookId ?? undefined, mode: "companion", title: "陪读" }
+      : { book_id: null, mode: "global", title: "全局对话" },
+  );
+  chats.value = [created, ...chats.value];
+  await openChat(created);
+}
+
+async function removeChat(target: Chat) {
+  try {
+    await ElMessageBox.confirm(`删除「${target.title}」以及里面的全部对话？`, "删除会话", {
+      confirmButtonText: "删除",
+      cancelButtonText: "取消",
+      type: "warning",
+      autofocus: false,
+    });
+  } catch {
+    return;
+  }
+  await chatApi.remove(target.id);
+  ElMessage.success("会话已删除");
+  await loadChats();
+  if (chat.value?.id === target.id) {
+    if (chats.value.length) await openChat(chats.value[0]);
+    else await createChat();
+  }
+}
+
+async function removeMessage(message: Message) {
+  const what = message.role === "user" ? "你的这条提问" : "这条回答";
+  try {
+    await ElMessageBox.confirm(`删除${what}？`, "删除消息", {
+      confirmButtonText: "删除",
+      cancelButtonText: "取消",
+      type: "warning",
+      autofocus: false,
+    });
+  } catch {
+    return;
+  }
+  await chatApi.deleteMessage(message.chat_id, message.id);
   await reload();
 }
 
@@ -154,6 +221,7 @@ async function send() {
       onDone: async (meta) => {
         degraded.value = meta.degraded;
         await reload();
+        await loadChats();
       },
     });
   } catch (err) {
@@ -177,7 +245,7 @@ watch(
   ([open]) => {
     if (!open) return;
     void ensureChat().catch((err: unknown) => {
-      ElMessage.error(err instanceof Error ? err.message : "对话打不开");
+      ElMessage.error(err instanceof Error ? err.message : "打不开书灵");
     });
   },
   { immediate: true },
@@ -185,15 +253,35 @@ watch(
 </script>
 
 <template>
-  <el-drawer v-model="visible" size="420px" :with-header="false">
+  <el-drawer v-model="visible" size="430px" :with-header="false">
     <div class="chat">
       <header class="chat-head">
         <div>
-          <b>对话</b>
+          <b>书灵</b>
           <span class="chat-mode-tag">{{ mode === "global" ? "全局模式" : "陪读模式" }}</span>
         </div>
-        <button class="ghost" @click="emit('close')">收起</button>
+        <div class="chat-head-actions">
+          <button class="ghost tiny" @click="showHistory = !showHistory">
+            {{ showHistory ? "关闭记录" : `记录（${chats.length}）` }}
+          </button>
+          <button class="ghost tiny" @click="emit('close')">收起</button>
+        </div>
       </header>
+
+      <!-- 历史记录：切换 / 新建 / 删除会话 -->
+      <div v-if="showHistory" class="chat-history">
+        <button class="ghost tiny" @click="createChat">＋ 新建对话</button>
+        <ul>
+          <li v-for="item in chats" :key="item.id" :class="{ on: item.id === chat?.id }">
+            <button class="chat-history-open" @click="openChat(item)">
+              <span>{{ item.title }}</span>
+              <em>{{ when(item.updated_at) }}</em>
+            </button>
+            <button class="chat-history-del" title="删除这个会话" @click="removeChat(item)">✕</button>
+          </li>
+        </ul>
+        <p v-if="!chats.length" class="chat-history-empty">还没有会话。</p>
+      </div>
 
       <p v-if="!llmReady" class="chat-degraded">
         还没配对话模型，只能把检索到的原文列给你。去「模型供应商」配一个就能正常聊天了。
@@ -207,7 +295,20 @@ watch(
         >
           <span v-if="item.role === 'assistant'" class="avatar">书</span>
           <div class="bubble">
-            <p class="bubble-text">{{ item.content }}</p>
+            <button
+              v-if="item.id > 0"
+              class="bubble-del"
+              title="删除这条消息"
+              @click="removeMessage(item)"
+            >
+              ✕
+            </button>
+            <p class="bubble-text">
+              <template v-for="(piece, index) in rich(item.content)" :key="index">
+                <strong v-if="piece.bold">{{ piece.text }}</strong>
+                <template v-else>{{ piece.text }}</template>
+              </template>
+            </p>
             <div v-if="(item.citations ?? []).length" class="bubble-cites">
               <button
                 v-for="citation in item.citations ?? []"

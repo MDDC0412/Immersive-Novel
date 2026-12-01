@@ -53,6 +53,44 @@ def test_switch_mode_on_existing_chat():
     assert patched["mode"] == "global"
 
 
+def test_delete_single_message():
+    """聊天记录要能逐条删：自己的提问和 AI 的回答都能删。"""
+    with TestClient(app) as client:
+        chat = client.post("/api/chats", json={"mode": "global"}).json()
+        client.post(f"/api/chats/{chat['id']}/messages", json={"question": "问题一"})
+        messages = client.get(f"/api/chats/{chat['id']}/messages").json()
+        assert len(messages) == 2
+
+        # 删 AI 的回答
+        assistant = next(item for item in messages if item["role"] == "assistant")
+        assert (
+            client.delete(f"/api/chats/{chat['id']}/messages/{assistant['id']}").status_code == 204
+        )
+        left = client.get(f"/api/chats/{chat['id']}/messages").json()
+        assert [item["role"] for item in left] == ["user"]
+
+        # 删用户的提问
+        assert client.delete(f"/api/chats/{chat['id']}/messages/{left[0]['id']}").status_code == 204
+        assert client.get(f"/api/chats/{chat['id']}/messages").json() == []
+
+
+def test_delete_message_rejects_unknown_id():
+    with TestClient(app) as client:
+        chat = client.post("/api/chats", json={"mode": "global"}).json()
+        resp = client.delete(f"/api/chats/{chat['id']}/messages/999999")
+    assert resp.status_code == 404
+
+
+def test_delete_chat_removes_its_messages():
+    with TestClient(app) as client:
+        chat = client.post("/api/chats", json={"mode": "global"}).json()
+        client.post(f"/api/chats/{chat['id']}/messages", json={"question": "问题一"})
+        assert client.delete(f"/api/chats/{chat['id']}").status_code == 204
+        assert client.get(f"/api/chats/{chat['id']}/messages").status_code == 404 or (
+            client.get(f"/api/chats/{chat['id']}/messages").json() == []
+        )
+
+
 def test_chat_crud():
     with TestClient(app) as client:
         created = client.post("/api/chats", json={"book_id": None, "mode": "analysis"})

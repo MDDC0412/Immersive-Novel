@@ -239,7 +239,7 @@ onBeforeUnmount(() => {
       <div class="tools">
         <ChapterNav compact :can-prev="canPrev" :can-next="canNext" @prev="go(-1)" @next="go(1)" />
         <button class="ghost" @click="tocOpen = true">目录</button>
-        <button class="ghost" @click="chatOpen = true">对话</button>
+        <button class="ghost" @click="chatOpen = true">书灵</button>
         <button class="ghost" @click="bumpFont">
           A{{ fontSize > 19 ? "＋" : "" }}
         </button>

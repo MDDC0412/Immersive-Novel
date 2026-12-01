@@ -158,7 +158,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="shelf-head-right">
-        <button class="ghost" @click="chatOpen = true">对话</button>
+        <button class="ghost" @click="chatOpen = true">书灵</button>
         <div class="caps" @click="router.push({ name: 'providers' })" title="点此配置模型供应商">
           <span
             v-for="(state, name) in capability.snapshot?.providers ?? {}"

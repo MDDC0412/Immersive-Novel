@@ -139,6 +139,18 @@ async def delete_chat(session: AsyncSession, chat_id: int) -> None:
     await session.commit()
 
 
+async def delete_message(session: AsyncSession, chat_id: int, message_id: int) -> bool:
+    """删一条消息（用户的问题或 AI 的回答都行）。返回是否真的删掉了。"""
+    row = await session.scalar(
+        select(Message.id).where(Message.id == message_id, Message.chat_id == chat_id)
+    )
+    if row is None:
+        return False
+    await session.execute(delete(Message).where(Message.id == message_id))
+    await session.commit()
+    return True
+
+
 # --------------------------------------------------------------------------- #
 # 记忆窗口与上下文
 # --------------------------------------------------------------------------- #

@@ -133,6 +133,8 @@ export const chatApi = {
   patch: (id: number, body: Partial<ChatIn>) => patchJson<Chat>(`/api/chats/${id}`, body),
   remove: (id: number) => del(`/api/chats/${id}`),
   messages: (id: number) => getJson<Message[]>(`/api/chats/${id}/messages`),
+  deleteMessage: (chatId: number, messageId: number) =>
+    del(`/api/chats/${chatId}/messages/${messageId}`),
   ask: streamAsk,
   search: (body: {
     query: string;

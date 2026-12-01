@@ -149,6 +149,15 @@ async def list_messages(
     return [_to_message_out(message) for message in messages]
 
 
+@router.delete("/{chat_id}/messages/{message_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_message(
+    chat_id: int, message_id: int, session: AsyncSession = Depends(get_session)
+) -> None:
+    """删一条消息。用户的问题和 AI 的回答都能删，删完引用与轨迹一起走。"""
+    if not await chat_service.delete_message(session, chat_id, message_id):
+        raise AppError(ErrorCode.NOT_FOUND, "这条消息不存在。", status_code=404)
+
+
 @router.post("/{chat_id}/messages")
 async def ask(chat_id: int, payload: AskIn) -> StreamingResponse:
     """流式提问。返回 SSE：started → step* → retrieval → delta* → citations → done。

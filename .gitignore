@@ -29,3 +29,6 @@ Thumbs.db
 
 # 代码索引工具（本地生成，不进仓库）
 .codegraph/
+
+# 视觉样张（体积较大；如需彻底瘦身，执行 git rm -r --cached design）
+/design

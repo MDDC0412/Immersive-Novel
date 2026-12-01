@@ -241,6 +241,17 @@ async function save() {
         <input v-model="form.model" placeholder="模型名" />
       </label>
 
+      <label>
+        API Key
+        <input
+          v-model="apiKey"
+          type="password"
+          autocomplete="new-password"
+          :placeholder="isEdit ? `已保存（${editing?.api_key_masked}），留空不改` : '本地服务可留空'"
+        />
+      </label>
+      <p class="pv-hint">密钥只写不读：这里永远不会显示明文，接口也只回打码值。</p>
+
       <div class="pv-models">
         <button class="ghost" :disabled="loadingModels || !isEdit" @click="fetchModels">
           {{ loadingModels ? "拉取中…" : models.length ? `重新拉取（现有 ${models.length} 个）` : "拉取模型列表" }}
@@ -289,18 +300,6 @@ async function save() {
         最大输出
         <input v-model.number="form.max_output_tokens" type="number" min="1" placeholder="留空 = 未知" />
       </label>
-
-      <label>
-        API Key
-        <input
-          v-model="apiKey"
-          type="password"
-          autocomplete="new-password"
-          :placeholder="isEdit ? `已保存（${editing?.api_key_masked}），留空不改` : '本地服务可留空'"
-        />
-      </label>
-
-      <p class="pv-hint">密钥只写不读：这里永远不会显示明文，接口也只回打码值。</p>
 
       <fieldset v-if="kind === 'image'" class="pv-pricing">
         <legend>能力（决定插图的一致性档位）</legend>

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from app.core.errors import AppError, ErrorCode
@@ -24,6 +24,9 @@ MAX_CHAPTER_CHARS = 12000
 
 # 思考型模型要留足输出额度：JSON 写到一半被截断比失败更糟（会静默丢字段）
 SUMMARY_MAX_TOKENS = 3000
+
+# 单章 12K 字 + 思考型模型，实测能跑到 40s 以上；默认 60s 会误杀（踩过：重试 3 次全超时）
+SUMMARY_TIMEOUT_SECONDS = 240.0
 
 SYSTEM_PROMPT = (
     "你是小说分析助手。只输出一个 JSON 对象，不要解释，不要 markdown 代码块。\n"
@@ -173,7 +176,8 @@ async def summarize_chapter(
         total += len(text)
 
     result = await chat(
-        spec,
+        # 结构化调用比普通对话慢得多，给足超时；ProviderSpec 是冻结的，用 replace 派生
+        replace(spec, timeout=SUMMARY_TIMEOUT_SECONDS),
         [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": build_user_prompt(chapter_title, kept)},
@@ -209,7 +213,7 @@ async def summarize_book(
         total += len(text)
 
     result = await chat(
-        spec,
+        replace(spec, timeout=SUMMARY_TIMEOUT_SECONDS),
         [
             {
                 "role": "system",

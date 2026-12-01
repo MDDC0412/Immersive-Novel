@@ -18,6 +18,7 @@ from app.api import indexing as indexing_api
 from app.api import jobs as jobs_api
 from app.api import progress as progress_api
 from app.api import providers as providers_api
+from app.api import search as search_api
 from app.api import speech as speech_api
 from app.api import system as system_api
 from app.config import settings
@@ -86,6 +87,7 @@ app.include_router(progress_api.router)
 app.include_router(providers_api.router)
 app.include_router(jobs_api.router)
 app.include_router(indexing_api.router)
+app.include_router(search_api.router)
 app.include_router(system_api.router)
 
 

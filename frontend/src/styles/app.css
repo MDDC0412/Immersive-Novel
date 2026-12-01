@@ -1235,6 +1235,257 @@ button:disabled {
   cursor: not-allowed;
 }
 
+/* 成本预估：做成「账单」的样子——项目一栏、数字右对齐等宽、备注压成灰色小字，
+   这样一列数字扫下去是齐的；未计入项用朱色竖线标出来，比算出来的钱更值得被看见。 */
+.cost {
+  margin-top: var(--sp-6);
+  padding-top: var(--sp-5);
+  border-top: 1px solid var(--hair);
+}
+.cost-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+.cost-head h2 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-weight: 400;
+  font-size: 1.15rem;
+  letter-spacing: 0.08em;
+  color: var(--fg);
+}
+.cost-sub {
+  margin: 6px 0 0;
+  max-width: 46em;
+  font-size: 12px;
+  line-height: 1.8;
+  color: var(--fg-3);
+}
+.cost-total {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+.cost-total-label {
+  font-size: var(--fs-micro);
+  letter-spacing: 0.14em;
+  color: var(--fg-3);
+}
+.cost-total b {
+  font-family: var(--font-serif);
+  font-weight: 400;
+  font-size: 1.6rem;
+  line-height: 1.2;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.cost-total b.unpriced {
+  font-size: 1.05rem;
+  color: var(--fg-3);
+  letter-spacing: 0.1em;
+}
+/* 控件区：浅底一条，标签在控件上方，避免「书 三体 问题数 10」挤成一串 */
+.cost-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--sp-4);
+  margin: var(--sp-4) 0;
+  padding: var(--sp-3);
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-2) 55%, transparent);
+}
+.cost-controls .field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.cost-controls .field > span {
+  font-size: var(--fs-micro);
+  letter-spacing: 0.12em;
+  color: var(--fg-3);
+}
+.cost-controls select,
+.cost-controls input[type="number"] {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+.cost-controls select:focus,
+.cost-controls input[type="number"]:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.cost-controls .field.narrow input {
+  width: 72px;
+}
+.cost-controls .check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  color: var(--fg-2);
+  cursor: pointer;
+}
+/* 账单表：无竖线、行间发丝线，数字右对齐等宽 */
+.cost-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.cost-table th {
+  padding: 0 10px 8px;
+  border-bottom: 1px solid var(--fg-3);
+  font-weight: 400;
+  font-size: var(--fs-micro);
+  letter-spacing: 0.12em;
+  color: var(--fg-3);
+  text-align: left;
+  white-space: nowrap;
+}
+.cost-table td {
+  padding: 10px;
+  border-bottom: 1px solid var(--hair);
+  vertical-align: baseline;
+  color: var(--fg-2);
+}
+.cost-table tbody tr:hover td {
+  background: color-mix(in srgb, var(--fg-3) 5%, transparent);
+}
+.cost-table .col-name {
+  width: 44%;
+}
+.cost-table .col-qty {
+  width: 18%;
+  text-align: right;
+  white-space: nowrap;
+}
+.cost-table .col-tokens {
+  width: 22%;
+  text-align: right;
+  white-space: nowrap;
+  color: var(--fg-3);
+}
+.cost-table .col-money {
+  width: 16%;
+  text-align: right;
+  white-space: nowrap;
+  color: var(--fg);
+}
+.cost-table .item-name {
+  color: var(--fg);
+}
+.cost-table td em {
+  display: block;
+  margin-top: 3px;
+  font-style: normal;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--fg-3);
+}
+.cost-table .unpriced {
+  color: var(--fg-3);
+  letter-spacing: 0.06em;
+}
+.cost-table tfoot td {
+  border-bottom: 0;
+  border-top: 1px solid var(--fg-3);
+  padding-top: 10px;
+  font-size: 13px;
+  color: var(--fg);
+}
+/* 未计入项：朱色竖线，一眼看到「这些钱没算进去」 */
+.cost-unknown {
+  margin-top: var(--sp-4);
+  padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-3);
+  border-left: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+.cost-unknown b {
+  font-weight: 400;
+  font-size: var(--fs-micro);
+  letter-spacing: 0.14em;
+  color: var(--accent);
+}
+.cost-unknown ul {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  font-size: 12px;
+  line-height: 1.8;
+  color: var(--fg-2);
+}
+/* 估算口径：默认折叠，想看再看 */
+.cost-assumptions {
+  margin-top: var(--sp-3);
+  font-size: 11.5px;
+  color: var(--fg-3);
+}
+.cost-assumptions summary {
+  cursor: pointer;
+  letter-spacing: 0.1em;
+  outline: none;
+}
+.cost-assumptions summary:hover {
+  color: var(--fg-2);
+}
+.cost-assumptions ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  line-height: 1.9;
+}
+/* 页脚提示：给「换成本地模型」留个入口，但别做得像警告 */
+.cost-tip {
+  margin: var(--sp-4) 0 0;
+  padding: var(--sp-3);
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--fg-3) 4%, transparent);
+  font-size: 12px;
+  line-height: 1.9;
+  color: var(--fg-2);
+}
+.cost-tip b {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--accent-2) 45%, transparent);
+  color: var(--accent-2);
+  font-weight: 400;
+  font-size: var(--fs-micro);
+  letter-spacing: 0.1em;
+}
+.cost-tip code {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--fg-3) 12%, transparent);
+  font-family: var(--font-mono, ui-monospace), monospace;
+  font-size: 11.5px;
+}
+.cost-tip em {
+  display: block;
+  margin-top: 4px;
+  font-style: normal;
+  font-size: 11.5px;
+  color: var(--fg-3);
+}
+
 /* 句级高亮：只有当前句变色，段内其余句子保持原样 */
 .utt {
   cursor: pointer;

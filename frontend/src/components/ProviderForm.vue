@@ -32,6 +32,27 @@ const KIND_LABEL: Record<string, string> = {
   image: "图像生成",
 };
 
+/**
+ * 计价字段。字段名严格沿用需求 §3.10（`input_per_1m` / `output_per_1m` / `per_1m_tokens` /
+ * `per_1k_requests` / `per_1m_chars` / `per_image`），M4 加生图、TTS 计价时直接在这里补一行即可。
+ * 留空 = 该项不参与计算（成本预估会把它列进「未计入」，不假装免费）。
+ */
+const PRICE_FIELDS: Record<string, { key: string; label: string; hint?: string }[]> = {
+  llm: [
+    { key: "input_per_1m", label: "输入价（元 / 百万 tokens）" },
+    { key: "output_per_1m", label: "输出价（元 / 百万 tokens）" },
+    { key: "cached_input_per_1m", label: "缓存输入价", hint: "留空 = 同输入价" },
+    { key: "cached_output_per_1m", label: "缓存输出价", hint: "留空 = 同输出价" },
+  ],
+  embed: [{ key: "per_1m_tokens", label: "向量化价（元 / 百万 tokens）" }],
+  rerank: [{ key: "per_1k_requests", label: "重排价（元 / 千次请求）" }],
+  tts: [{ key: "per_1m_chars", label: "合成价（元 / 百万字符）" }],
+  image: [
+    { key: "per_image", label: "生图价（元 / 张）" },
+    { key: "upscale_per_image", label: "放大价（元 / 张）" },
+  ],
+};
+
 const form = ref<ProviderIn>({ kind: "llm", name: "", protocol: "openai", base_url: "", model: "" });
 const apiKey = ref("");
 const models = ref<string[]>([]);
@@ -40,16 +61,9 @@ const limitsDetected = ref<boolean | null>(null);
 const loadingModels = ref(false);
 const saving = ref(false);
 
-/**
- * 单价（元 / 百万 tokens）。四个框分别对应输入、输出、缓存命中输入、缓存命中输出。
- *
- * 为什么缓存要单独一栏：多数网关对「命中上下文缓存」的输入按原价的 10%~25% 计费，
- * 长文档问答里缓存命中率往往很高。价格填全了，成本预估才有意义。
- * 留空 = 该项不参与计算（成本预估会把「未填单价」明确列出来，不假装免费）。
- */
-const price = ref<{ input?: number; output?: number; cachedInput?: number; cachedOutput?: number }>(
-  {},
-);
+/** 当前能力的计价字段，以及用户填的值（空 = 未定价）。 */
+const priceFields = computed(() => PRICE_FIELDS[props.kind] ?? []);
+const priceValues = ref<Record<string, number | undefined>>({});
 
 const isEdit = computed(() => props.editing !== null);
 const protocols = computed(() => PROTOCOLS[props.kind] ?? ["openai"]);
@@ -94,12 +108,9 @@ watch(
       : { kind: kind as ProviderIn["kind"], name: "", protocol: "openai", base_url: "", model: "" };
 
     const pricing = (editing?.pricing ?? {}) as Record<string, number>;
-    price.value = {
-      input: pricing.input ?? undefined,
-      output: pricing.output ?? undefined,
-      cachedInput: pricing.cached_input ?? undefined,
-      cachedOutput: pricing.cached_output ?? undefined,
-    };
+    priceValues.value = Object.fromEntries(
+      Object.entries(pricing).filter(([, value]) => typeof value === "number"),
+    ) as Record<string, number>;
   },
   { immediate: true },
 );
@@ -107,15 +118,10 @@ watch(
 /** 只把填了的框放进 pricing，空着的不提交（否则会被当成 0 元）。 */
 function buildPricing(): Record<string, number> {
   const pricing: Record<string, number> = {};
-  const entries: [string, number | undefined][] = [
-    ["input", price.value.input],
-    ["output", price.value.output],
-    ["cached_input", price.value.cachedInput],
-    ["cached_output", price.value.cachedOutput],
-  ];
-  for (const [key, value] of entries) {
+  for (const field of priceFields.value) {
+    const value = priceValues.value[field.key];
     if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
-      pricing[key] = value;
+      pricing[field.key] = value;
     }
   }
   return pricing;
@@ -259,41 +265,22 @@ async function save() {
 
       <p class="pv-hint">密钥只写不读：这里永远不会显示明文，接口也只回打码值。</p>
 
-      <fieldset class="pv-pricing">
-        <legend>计价（元 / 百万 tokens）</legend>
+      <fieldset v-if="priceFields.length" class="pv-pricing">
+        <legend>计价</legend>
         <div class="pv-pricing-grid">
-          <label>
-            输入价
-            <input v-model.number="price.input" type="number" min="0" step="0.1" placeholder="留空 = 未定价" />
-          </label>
-          <label>
-            输出价
-            <input v-model.number="price.output" type="number" min="0" step="0.1" placeholder="留空 = 未定价" />
-          </label>
-          <label v-if="kind === 'llm'">
-            缓存输入价
+          <label v-for="field in priceFields" :key="field.key">
+            {{ field.label }}
             <input
-              v-model.number="price.cachedInput"
+              v-model.number="priceValues[field.key]"
               type="number"
               min="0"
               step="0.1"
-              placeholder="留空 = 同输入价"
-            />
-          </label>
-          <label v-if="kind === 'llm'">
-            缓存输出价
-            <input
-              v-model.number="price.cachedOutput"
-              type="number"
-              min="0"
-              step="0.1"
-              placeholder="留空 = 同输出价"
+              :placeholder="field.hint ?? '留空 = 未定价'"
             />
           </label>
         </div>
         <p class="pv-hint">
-          只用于「成本预估」，不影响真实扣费。填了才会算出金额；缓存价指命中上下文缓存时的单价，
-          多数网关约为原价的 10%~25%，长文档问答的命中率通常不低。
+          只用于「成本预估」，不影响真实扣费。填了才会算出金额；没填的项会列进「未计入」。
         </p>
       </fieldset>
 

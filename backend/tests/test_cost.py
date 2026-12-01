@@ -5,14 +5,30 @@ AGENTS.md §7 必测清单里的一条：「成本预估（开关组合变化后
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import delete
 
-from app.db.models import Book, Chapter, Chunk
+from app.db.models import Book, Chapter, Chunk, Provider
 from app.db.session import SessionLocal, init_db
 from app.main import app
 from app.schemas.providers import ProviderIn
 from app.services import cost as cost_service
 from app.services import providers as provider_service
+
+
+@pytest.fixture(autouse=True)
+async def _clean_providers():
+    """用例里造的假供应商必须清掉。
+
+    踩过：留着假 rerank 供应商会让后面的检索用例真的去连 127.0.0.1:1，
+    「降级」断言就从 `rerank` 变成了 `rerank_failed`——测试之间互相污染。
+    """
+    yield
+    await init_db()
+    async with SessionLocal() as session:
+        await session.execute(delete(Provider))
+        await session.commit()
 
 
 async def _book(session, title: str, chapters: int, chunks_per_chapter: int) -> int:
@@ -96,7 +112,7 @@ async def test_estimate_uses_configured_prices():
                 base_url="http://127.0.0.1:1/v1",
                 model="fake",
                 api_key="sk-fake",
-                pricing={"input": 1.0, "output": 2.0},
+                pricing={"input_per_1m": 1.0, "output_per_1m": 2.0},
                 is_default=True,
             ),
         )
@@ -109,6 +125,31 @@ async def test_estimate_uses_configured_prices():
     summary = next(item for item in result.items if item.name == "章节摘要")
     expected = summary.tokens_in / 1e6 * 1.0 + summary.tokens_out / 1e6 * 2.0
     assert abs(summary.cost - expected) < 1e-9
+
+
+async def test_rerank_is_priced_per_thousand_requests():
+    """需求 §3.10：重排按 `per_1k_requests`（元 / 千次请求）计，不是按 token。"""
+    await init_db()
+    async with SessionLocal() as session:
+        await provider_service.create_provider(
+            session,
+            ProviderIn(
+                kind="rerank",
+                name="估价重排",
+                protocol="openai",
+                base_url="http://127.0.0.1:1/v1",
+                model="fake",
+                api_key="sk-fake",
+                pricing={"per_1k_requests": 2.0},
+                is_default=True,
+            ),
+        )
+        result = await cost_service.estimate(session, questions=500, with_summary=False)
+
+    rerank = next(item for item in result.items if item.name == "重排")
+    assert rerank.calls == 500
+    # 500 次 = 0.5 千次 × 2.0 元 = 1.0 元
+    assert abs(rerank.cost - 1.0) < 1e-9
 
 
 def test_cost_endpoint_shape():

@@ -108,9 +108,10 @@ async def test_search_returns_bm25_results_and_reports_degradation():
 
     assert result.chunks, "没配 Embedding 时关键词那两路也必须能出结果"
     assert result.chunks[0].chunk_id == chunk_ids[2]
-    # 没配 Embedding / 重排时，UI 要知道现在是降级状态
+    # 没配 Embedding / 重排时，UI 要知道现在是降级状态。
+    # 重排那一路：没配是 `rerank`，配了但连不上是 `rerank_failed`——两种都算「没排成」
     assert "embed" in result.degraded
-    assert "rerank" in result.degraded
+    assert {"rerank", "rerank_failed"} & set(result.degraded)
     assert result.reranked is False
     assert result.chunks[0].sources
 

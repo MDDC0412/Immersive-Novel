@@ -43,18 +43,34 @@ const groups = computed(() =>
   })),
 );
 
+const PRICE_LABEL: Record<string, string> = {
+  input_per_1m: "输入",
+  output_per_1m: "输出",
+  cached_input_per_1m: "缓存输入",
+  cached_output_per_1m: "缓存输出",
+  per_1m_tokens: "向量化",
+  per_1k_requests: "重排",
+  per_1m_chars: "合成",
+  per_image: "生图",
+  upscale_per_image: "放大",
+};
+const PRICE_UNIT: Record<string, string> = {
+  per_1k_requests: "元 / 千次请求",
+  per_1m_chars: "元 / 百万字符",
+  per_image: "元 / 张",
+  upscale_per_image: "元 / 张",
+};
+
 /** 卡片上的一行单价摘要；没填就整行不显示，不留一个空壳。 */
 function priceLine(pricing: Record<string, unknown> | undefined): string {
-  const read = (key: string) =>
-    typeof pricing?.[key] === "number" ? (pricing[key] as number) : null;
-  const input = read("input");
-  const output = read("output");
-  const cachedInput = read("cached_input");
-  if (input === null && output === null && cachedInput === null) return "";
-  const money = (value: number | null) => (value === null ? "—" : `¥${value}`);
-  const parts = [`输入 ${money(input)}`, `输出 ${money(output)}`];
-  if (cachedInput !== null) parts.push(`缓存输入 ${money(cachedInput)}`);
-  return `单价 ${parts.join(" / ")}（元 / 百万 tokens）`;
+  if (!pricing) return "";
+  const filled = Object.entries(pricing).filter(([, value]) => typeof value === "number");
+  if (!filled.length) return "";
+  const parts = filled.map(
+    ([key, value]) => `${PRICE_LABEL[key] ?? key} ¥${value as number}`,
+  );
+  const unit = filled.map(([key]) => PRICE_UNIT[key]).find(Boolean) ?? "元 / 百万 tokens";
+  return `单价 ${parts.join(" / ")}（${unit}）`;
 }
 
 async function refresh() {

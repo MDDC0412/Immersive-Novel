@@ -53,7 +53,10 @@ class CostEstimate:
 
 
 def _price(pricing: dict, key: str) -> float | None:
-    """单价：元 / 百万 tokens。没填返回 None（不要当成 0）。"""
+    """取单价。字段名沿用需求 §3.10：`input_per_1m` / `output_per_1m` / `per_1m_tokens` / `per_1k_requests`。
+
+    没填返回 None（不要当成 0——「没填」和「免费」是两件事，前者要出现在「未计入」里）。
+    """
     value = pricing.get(key)
     if value is None:
         return None
@@ -66,6 +69,7 @@ def _price(pricing: dict, key: str) -> float | None:
 def _cost(
     tokens_in: int, tokens_out: int, price_in: float | None, price_out: float | None
 ) -> float:
+    """按 token 计价（元 / 百万 tokens）。"""
     if price_in is None or price_out is None:
         return 0.0
     return (tokens_in / 1_000_000) * price_in + (tokens_out / 1_000_000) * price_out
@@ -107,11 +111,11 @@ async def estimate(
 
     # ① 向量化
     embed_in = chunks * TOKENS_PER_CHUNK
-    embed_cost = _cost(embed_in, 0, _price(embed_pricing, "input"), 0.0)
+    embed_cost = _cost(embed_in, 0, _price(embed_pricing, "per_1m_tokens"), 0.0)
     if embed is None:
         result.unknown.append("未配置 Embedding：向量化费用按 0 计")
-    elif _price(embed_pricing, "input") is None:
-        result.unknown.append("Embedding 未填单价（元/百万 tokens）")
+    elif _price(embed_pricing, "per_1m_tokens") is None:
+        result.unknown.append("Embedding 未填单价（per_1m_tokens，元 / 百万 tokens）")
     result.items.append(
         CostItem(
             name="向量化",
@@ -129,12 +133,15 @@ async def estimate(
         summary_in = summary_chapters * SUMMARY_TOKENS_IN
         summary_out = summary_chapters * SUMMARY_TOKENS_OUT
         summary_cost = _cost(
-            summary_in, summary_out, _price(llm_pricing, "input"), _price(llm_pricing, "output")
+            summary_in,
+            summary_out,
+            _price(llm_pricing, "input_per_1m"),
+            _price(llm_pricing, "output_per_1m"),
         )
         if llm is None:
             result.unknown.append("未配置 LLM：摘要费用按 0 计")
-        elif _price(llm_pricing, "input") is None:
-            result.unknown.append("LLM 未填单价，摘要与问答费用无法计算")
+        elif _price(llm_pricing, "input_per_1m") is None:
+            result.unknown.append("LLM 未填单价（input_per_1m / output_per_1m）")
         result.items.append(
             CostItem(
                 name="章节摘要",
@@ -151,7 +158,9 @@ async def estimate(
     # ③ 问答
     q_in = questions * QUESTION_TOKENS_IN
     q_out = questions * QUESTION_TOKENS_OUT
-    q_cost = _cost(q_in, q_out, _price(llm_pricing, "input"), _price(llm_pricing, "output"))
+    q_cost = _cost(
+        q_in, q_out, _price(llm_pricing, "input_per_1m"), _price(llm_pricing, "output_per_1m")
+    )
     result.items.append(
         CostItem(
             name="问答",
@@ -165,27 +174,23 @@ async def estimate(
         )
     )
 
-    # ④ 重排
+    # ④ 重排（需求 §3.10：重排按 `per_1k_requests` 计，即元 / 千次请求）
     if with_rerank:
         rerank_calls = questions * RERANK_PER_QUESTION
-        rerank_cost = 0.0
-        price = _price(rerank_pricing, "input")
-        # 重排按请求计费，很多网关按 token 计；这里用「每次约 1,800 tokens」的粗估
-        rerank_tokens = rerank_calls * 1800
-        rerank_cost = _cost(rerank_tokens, 0, price, 0.0)
+        rerank_price = _price(rerank_pricing, "per_1k_requests")
+        rerank_cost = 0.0 if rerank_price is None else (rerank_calls / 1000) * rerank_price
         if rerank is None:
             result.unknown.append("未配置重排：这部分按 0 计，检索会退回 RRF 顺序")
-        elif price is None:
-            result.unknown.append("重排未填单价")
+        elif rerank_price is None:
+            result.unknown.append("重排未填单价（per_1k_requests，元 / 千次请求）")
         result.items.append(
             CostItem(
                 name="重排",
                 quantity=rerank_calls,
                 unit="次",
-                tokens_in=rerank_tokens,
                 calls=rerank_calls,
                 cost=rerank_cost,
-                note="每次约 1,800 tokens（查询 + 20 段候选）",
+                note="按「元 / 千次请求」计，每次提问 1 次请求",
             )
         )
     else:
@@ -199,8 +204,8 @@ async def estimate(
     ]
     # 填了缓存单价就说明白：预估按「无缓存命中」算，实际可能更便宜
     if (
-        _price(llm_pricing, "cached_input") is not None
-        or _price(llm_pricing, "cached_output") is not None
+        _price(llm_pricing, "cached_input_per_1m") is not None
+        or _price(llm_pricing, "cached_output_per_1m") is not None
     ):
         result.assumptions.append("已填缓存单价，但预估按「没有命中缓存」计算——实际账单通常更低")
     if not whole_book and chapters > 10:

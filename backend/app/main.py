@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api import books as books_api
+from app.api import speech as speech_api
 from app.api import system as system_api
 from app.config import settings
 from app.core import paths
@@ -60,6 +61,7 @@ app.add_middleware(
 )
 
 app.include_router(books_api.router)
+app.include_router(speech_api.router)
 app.include_router(system_api.router)
 
 

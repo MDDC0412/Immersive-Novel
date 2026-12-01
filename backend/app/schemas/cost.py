@@ -10,6 +10,10 @@ class CostRequest(BaseModel):
     questions: int = Field(default=10, ge=0, le=100_000)
     with_summary: bool = True
     with_rerank: bool = True
+    # 插图：张数 = 章数 × 每章张数（需求 §3.10）；默认不算，避免给人「已经花了钱」的错觉
+    with_images: bool = False
+    images_per_chapter: int = Field(default=1, ge=0, le=4)
+    with_upscale: bool = False
     # 摘要按「整本」还是「前 10 章」估
     whole_book: bool = False
 

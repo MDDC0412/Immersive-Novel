@@ -35,6 +35,9 @@ const bookId = ref<number | null>(null);
 const questions = ref(10);
 const withSummary = ref(true);
 const withRerank = ref(true);
+const withImages = ref(false);
+const imagesPerChapter = ref(1);
+const withUpscale = ref(false);
 const wholeBook = ref(false);
 const estimate = ref<Estimate | null>(null);
 const loading = ref(false);
@@ -66,6 +69,9 @@ async function refresh() {
       questions: questions.value,
       with_summary: withSummary.value,
       with_rerank: withRerank.value,
+      with_images: withImages.value,
+      images_per_chapter: imagesPerChapter.value,
+      with_upscale: withUpscale.value,
       whole_book: wholeBook.value,
     });
   } catch (err) {
@@ -81,7 +87,10 @@ onMounted(async () => {
   await refresh();
 });
 
-watch([bookId, questions, withSummary, withRerank, wholeBook], () => void refresh());
+watch(
+  [bookId, questions, withSummary, withRerank, withImages, imagesPerChapter, withUpscale, wholeBook],
+  () => void refresh(),
+);
 </script>
 
 <template>
@@ -115,6 +124,20 @@ watch([bookId, questions, withSummary, withRerank, wholeBook], () => void refres
       </label>
       <label class="check"><input v-model="withSummary" type="checkbox" />含章节摘要</label>
       <label class="check"><input v-model="withRerank" type="checkbox" />含重排</label>
+      <label class="check"><input v-model="withImages" type="checkbox" />含插图</label>
+      <label class="field narrow">
+        <span>每章张数</span>
+        <input
+          v-model.number="imagesPerChapter"
+          type="number"
+          min="0"
+          max="4"
+          :disabled="!withImages"
+        />
+      </label>
+      <label class="check">
+        <input v-model="withUpscale" type="checkbox" :disabled="!withImages" />含超分
+      </label>
       <label class="check"><input v-model="wholeBook" type="checkbox" />摘要按整本算</label>
     </div>
 

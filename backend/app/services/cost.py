@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 
 from sqlalchemy import func, select
@@ -75,6 +76,17 @@ def _cost(
     return (tokens_in / 1_000_000) * price_in + (tokens_out / 1_000_000) * price_out
 
 
+def _caps(raw: str | None) -> dict[str, bool]:
+    """供应商声明的能力开关（text_to_image / image_edit / reference_lock / upscale）。"""
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return {str(k): bool(v) for k, v in data.items()} if isinstance(data, dict) else {}
+
+
 async def estimate(
     session: AsyncSession,
     *,
@@ -82,18 +94,23 @@ async def estimate(
     questions: int = 10,
     with_summary: bool = True,
     with_rerank: bool = True,
+    with_images: bool = False,
+    images_per_chapter: int = 1,
+    with_upscale: bool = False,
     whole_book: bool = False,
 ) -> CostEstimate:
-    """估算「索引这本书 + 问 N 个问题」的花费。"""
+    """估算「索引这本书 + 问 N 个问题 + 画 N 张图」的花费。"""
     result = CostEstimate()
 
     llm = await provider_service.default_spec(session, "llm")
     embed = await provider_service.default_spec(session, "embed")
     rerank = await provider_service.default_spec(session, "rerank")
+    image = await provider_service.default_spec(session, "image")
 
     llm_pricing = (llm.extra or {}).get("pricing", {}) if llm else {}
     embed_pricing = (embed.extra or {}).get("pricing", {}) if embed else {}
     rerank_pricing = (rerank.extra or {}).get("pricing", {}) if rerank else {}
+    image_pricing = (image.extra or {}).get("pricing", {}) if image else {}
 
     # 这本书的规模
     chunks = 0
@@ -196,6 +213,50 @@ async def estimate(
     else:
         result.unknown.append("重排已关闭：省下请求，但排序质量下降")
 
+    # ⑤ 场景生图（需求 §3.10：张数 = 章数 × 每章张数）
+    if with_images:
+        image_chapters = chapters if whole_book else min(chapters, 10)
+        per_chapter = max(0, min(4, images_per_chapter))
+        shots = image_chapters * per_chapter
+        price = _price(image_pricing, "per_image")
+        image_cost = 0.0 if price is None else shots * price
+        if image is None:
+            result.unknown.append("未配置图像模型：插图费用按 0 计，只会生成场景卡")
+        elif price is None:
+            result.unknown.append("图像未填单价（per_image，元 / 张）")
+        result.items.append(
+            CostItem(
+                name="场景生图",
+                quantity=shots,
+                unit="张",
+                calls=shots,
+                cost=image_cost,
+                note=f"每章 {per_chapter} 张 × {image_chapters} 章",
+            )
+        )
+
+        if with_upscale:
+            provider = await provider_service.default_provider(session, "image")
+            caps = _caps(provider.capabilities_json) if provider is not None else {}
+            upscale_price = _price(image_pricing, "upscale_per_image")
+            if not caps.get("upscale"):
+                result.unknown.append("超分未计入：图像服务没有声明支持放大（M4 尚未实现超分）")
+            elif upscale_price is None:
+                result.unknown.append("图像未填放大单价（upscale_per_image，元 / 张）")
+            else:
+                result.items.append(
+                    CostItem(
+                        name="超分",
+                        quantity=shots,
+                        unit="张",
+                        calls=shots,
+                        cost=shots * upscale_price,
+                        note="按同张数估",
+                    )
+                )
+    else:
+        result.unknown.append("插图已关闭：不生成图，也不产生图像费用")
+
     result.total = sum(item.cost for item in result.items)
     result.assumptions = [
         "单价取自「模型供应商」里填的 pricing（元 / 百万 tokens）",
@@ -210,4 +271,8 @@ async def estimate(
         result.assumptions.append("已填缓存单价，但预估按「没有命中缓存」计算——实际账单通常更低")
     if not whole_book and chapters > 10:
         result.assumptions.append(f"摘要只算前 10 章，整本共 {chapters} 章")
+    if with_images and not whole_book and chapters > 10:
+        result.assumptions.append("生图同样只算前 10 章；勾「按整本算」才按全书章数估")
+    if with_images:
+        result.assumptions.append("生图按张数估，不含失败重试；每章张数上限 4")
     return result

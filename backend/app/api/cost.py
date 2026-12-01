@@ -24,6 +24,9 @@ async def estimate(
         questions=payload.questions,
         with_summary=payload.with_summary,
         with_rerank=payload.with_rerank,
+        with_images=payload.with_images,
+        images_per_chapter=payload.images_per_chapter,
+        with_upscale=payload.with_upscale,
         whole_book=payload.whole_book,
     )
     return CostEstimateOut(

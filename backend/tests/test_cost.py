@@ -163,3 +163,88 @@ def test_cost_endpoint_shape():
     assert isinstance(body["unknown"], list)
     assert isinstance(body["assumptions"], list)
     assert all("name" in item and "cost" in item for item in body["items"])
+
+
+async def test_image_cost_is_per_shot_and_scales_with_volume():
+    """需求 §3.10：场景生图按「张数 = 章数 × 每章张数」计。"""
+    await init_db()
+    async with SessionLocal() as session:
+        await provider_service.create_provider(
+            session,
+            ProviderIn(
+                kind="image",
+                name="估价图像",
+                protocol="openai",
+                base_url="http://127.0.0.1:1/v1",
+                model="fake-image",
+                api_key="sk-fake",
+                pricing={"per_image": 0.5},
+                is_default=True,
+            ),
+        )
+        book_id = await _book(session, "估价书D", chapters=5, chunks_per_chapter=1)
+        result = await cost_service.estimate(
+            session,
+            book_id=book_id,
+            with_images=True,
+            images_per_chapter=2,
+            with_rerank=False,
+        )
+        off = await cost_service.estimate(session, book_id=book_id, with_rerank=False)
+
+    shots = next(item for item in result.items if item.name == "场景生图")
+    assert shots.quantity == 10  # 5 章 × 2 张
+    assert shots.unit == "张"
+    assert abs(shots.cost - 10 * 0.5) < 1e-9
+    assert result.total >= shots.cost
+
+    # 没勾插图：不出这一项，并在「未计入」里说明
+    assert "场景生图" not in {item.name for item in off.items}
+    assert any("插图已关闭" in line for line in off.unknown)
+
+
+async def test_image_cost_without_provider_is_reported_unknown():
+    """没配图像模型时不能假装算了钱，也要让人知道为什么是 0。"""
+    await init_db()
+    async with SessionLocal() as session:
+        book_id = await _book(session, "估价书E", chapters=3, chunks_per_chapter=1)
+        result = await cost_service.estimate(
+            session, book_id=book_id, with_images=True, with_rerank=False
+        )
+
+    shots = next(item for item in result.items if item.name == "场景生图")
+    assert shots.cost == 0.0
+    assert any("未配置图像模型" in line for line in result.unknown)
+
+
+async def test_upscale_only_counted_when_provider_declares_it():
+    """超分要「开关开 + provider 声明支持」才计入（需求 §3.10），否则列进未计入。"""
+    await init_db()
+    async with SessionLocal() as session:
+        await provider_service.create_provider(
+            session,
+            ProviderIn(
+                kind="image",
+                name="估价图像2",
+                protocol="openai",
+                base_url="http://127.0.0.1:1/v1",
+                model="fake-image",
+                api_key="sk-fake",
+                pricing={"per_image": 0.5, "upscale_per_image": 0.2},
+                capabilities={"text_to_image": True, "upscale": True},
+                is_default=True,
+            ),
+        )
+        book_id = await _book(session, "估价书F", chapters=2, chunks_per_chapter=1)
+        result = await cost_service.estimate(
+            session,
+            book_id=book_id,
+            with_images=True,
+            images_per_chapter=1,
+            with_upscale=True,
+            with_rerank=False,
+        )
+
+    upscale = next(item for item in result.items if item.name == "超分")
+    assert upscale.quantity == 2  # 2 章 × 1 张
+    assert abs(upscale.cost - 2 * 0.2) < 1e-9

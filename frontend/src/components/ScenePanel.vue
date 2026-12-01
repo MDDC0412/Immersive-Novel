@@ -129,6 +129,19 @@ async function loadCharacters() {
 const referenceAvailable = computed(
   () => Boolean(props.provider?.capabilities?.image_edit && props.provider?.capabilities?.reference_lock),
 );
+
+/** 超分要服务自报 upscale（通常是模型名带 -up）；不支持就不让勾。 */
+const upscaleAvailable = computed(() => Boolean(props.provider?.capabilities?.upscale));
+
+watch(
+  () => props.provider,
+  (provider) => {
+    // 换了不支持超分的供应商，把已经勾上的超分取消，避免“勾了却没效果”
+    if (provider && !provider.capabilities?.upscale) form.upscale = false;
+  },
+  { immediate: true },
+);
+
 const tierHint = computed(() => {
   if (form.tier === "auto") {
     return `自动：按当前能力取最高（现在是「${TIER_LABEL[props.provider?.tier ?? "ambient"]}」）`;
@@ -382,8 +395,11 @@ void loadCharacters();
         <label class="field span-2">
           <span>其它</span>
           <span class="check-line">
-            <input v-model="form.upscale" type="checkbox" />
+            <input v-model="form.upscale" type="checkbox" :disabled="!upscaleAvailable" />
             生成后超分（4K）
+          </span>
+          <span v-if="!upscaleAvailable" class="muted tiny">
+            当前图像服务不支持超分（需要服务自报 upscale，通常是模型名带 -up）；换支持超分的模型后可勾选。
           </span>
         </label>
       </div>

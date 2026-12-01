@@ -221,6 +221,14 @@ utterances(
 > ③ 都没填 → 调用时用保守兜底 `DEFAULT_MAX_OUTPUT_TOKENS = 4096`，并在 UI 上提示「上限未知」。
 > 绝不猜具体数字：拍错一个上下文长度会让分块与截断逻辑静默出错。
 > `GET /api/providers/{id}/models` 把可用模型列表（含能识别到的上限）回给前端做下拉。
+>
+> **思考模式控制**（2026-12-01 实测 `deepseek-v4.1-flash`）：OpenAI 兼容层有**两套字段**——
+> `{"thinking": {"type": "disabled"}}` 与 `{"reasoning_effort": "low|high|max"}`。
+> 实测：默认 7.3s → `disabled` 3.2s，`reasoning_effort=high` 反而最慢（9.4s）。
+> 但它是**混合思考**模型，`disabled` 只能把 reasoning token 从 161 压到 126，**到不了 0**，
+> 所以界面与文档一律说「压低思考」，不说「关闭思考」。
+> 结构化抽取（摘要 / 人物 / 场景）用 `disabled` + `json_mode` + `max_tokens ≥ 3000`；
+> 问答回答用 `default` 或 `high`，按质量需要选。
 
 ```sql
 providers(

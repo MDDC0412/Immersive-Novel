@@ -306,6 +306,8 @@ async def _probe(spec: ProviderSpec) -> str:
             # 给足 512：思考型模型会先花掉一部分额度在 reasoning 上，
             # 给 32 这种小数字会让正文变成空字符串，把一个好供应商误判成坏的
             max_tokens=512,
+            # 体检只要证明「能通」，不需要它思考——实测能把耗时砍掉一半以上
+            reasoning="disabled",
         )
         text = result.text.strip()[:20]
         return f"对话可用，回复「{text}」，用量 {result.tokens_in}/{result.tokens_out} tokens"

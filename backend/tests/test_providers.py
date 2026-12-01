@@ -330,6 +330,50 @@ def test_parse_chat_rejects_unknown_shape():
 
 
 # --------------------------------------------------------------------------- #
+# 思考模式控制：两套字段，别混着发
+# --------------------------------------------------------------------------- #
+def _llm_body(reasoning):
+    spec = _spec("openai", "https://h/v1", kind="llm")
+    return llm_provider.build_body(spec, [{"role": "user", "content": "hi"}], reasoning=reasoning)
+
+
+def test_reasoning_disabled_uses_thinking_field():
+    body = _llm_body("disabled")
+    assert body["thinking"] == {"type": "disabled"}
+    assert "reasoning_effort" not in body
+
+
+@pytest.mark.parametrize("level", ["low", "high", "max"])
+def test_reasoning_effort_levels(level):
+    body = _llm_body(level)
+    assert body["reasoning_effort"] == level
+    assert "thinking" not in body
+
+
+def test_reasoning_default_sends_neither_field():
+    body = _llm_body("default")
+    assert "thinking" not in body
+    assert "reasoning_effort" not in body
+
+
+def test_parse_chat_surfaces_reasoning_tokens():
+    """用量里要能看见思考花了多少 token——成本预估与调参都靠它。"""
+    spec = _spec("openai", "https://h/v1", kind="llm")
+    result = llm_provider.parse_chat(
+        {
+            "choices": [{"message": {"content": "可用"}}],
+            "usage": {
+                "prompt_tokens": 7,
+                "completion_tokens": 40,
+                "completion_tokens_details": {"reasoning_tokens": 32},
+            },
+        },
+        spec,
+    )
+    assert result.reasoning_tokens == 32
+
+
+# --------------------------------------------------------------------------- #
 # 首启种子（用 image / tts 这两类，避免和上面 llm 用例互相污染）
 # --------------------------------------------------------------------------- #
 async def test_seed_writes_once_and_encrypts(monkeypatch):

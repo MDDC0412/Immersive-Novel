@@ -6,13 +6,19 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from app.core.errors import AppError, ErrorCode
 from app.providers.base import ProviderSpec, request_json
 
 # 一条消息的最小形状：{"role": "user"|"system"|"assistant", "content": "..."}
 Message = dict[str, str]
+
+# 思考模式档位。网关各家的字段名不一样，这里统一成三档：
+#   disabled → 尽量不思考（结构化抽取、摘要这类「有标准答案」的活）
+#   default  → 不加任何参数，让服务端按默认策略来
+#   low/high/max → 显式指定思考强度（问答这类需要推理的活）
+ReasoningLevel = Literal["disabled", "default", "low", "high", "max"]
 
 
 @dataclass(slots=True)
@@ -21,6 +27,7 @@ class ChatResult:
     tokens_in: int
     tokens_out: int
     model: str
+    reasoning_tokens: int = 0
 
 
 def endpoint(spec: ProviderSpec) -> str:
@@ -34,6 +41,7 @@ def build_body(
     temperature: float = 0.2,
     max_tokens: int | None = None,
     json_mode: bool = False,
+    reasoning: ReasoningLevel = "default",
 ) -> dict[str, Any]:
     body: dict[str, Any] = {
         "model": spec.model,
@@ -45,6 +53,16 @@ def build_body(
     if json_mode:
         # 不是所有网关都认这个字段，调用方要能接受它被忽略
         body["response_format"] = {"type": "json_object"}
+
+    # 思考控制是**两套字段**，实测（deepseek-v4.1-flash）：
+    #   thinking.type=disabled：7.3s → 3.2s，reasoning token 161 → 126
+    #   reasoning_effort=high：reasoning token 196（最多）
+    # 注意它是「混合思考」模型，disabled 只能把思考压到很低，**到不了 0**，
+    # 所以对外文案一律说「压低思考」，不说「关闭思考」。
+    if reasoning == "disabled":
+        body["thinking"] = {"type": "disabled"}
+    elif reasoning in ("low", "high", "max"):
+        body["reasoning_effort"] = reasoning
     return body
 
 
@@ -75,6 +93,9 @@ def parse_chat(body: Any, spec: ProviderSpec) -> ChatResult:
         tokens_in=int(usage.get("prompt_tokens") or 0),
         tokens_out=int(usage.get("completion_tokens") or 0),
         model=str(body.get("model") or spec.model),
+        reasoning_tokens=int(
+            (usage.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0
+        ),
     )
 
 
@@ -85,6 +106,7 @@ async def chat(
     temperature: float = 0.2,
     max_tokens: int | None = None,
     json_mode: bool = False,
+    reasoning: ReasoningLevel = "default",
 ) -> ChatResult:
     body = await request_json(
         spec,
@@ -96,6 +118,7 @@ async def chat(
             temperature=temperature,
             max_tokens=max_tokens,
             json_mode=json_mode,
+            reasoning=reasoning,
         ),
     )
     return parse_chat(body, spec)

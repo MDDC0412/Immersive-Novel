@@ -61,6 +61,22 @@ const limitsDetected = ref<boolean | null>(null);
 const loadingModels = ref(false);
 const saving = ref(false);
 
+/**
+ * 图像能力开关（需求 §3.9）。
+ * `image_edit`（能改图/图生图）还能从模型名保守推断；
+ * `reference_lock`（锁参考图）**探测不出来**，只认这里显式勾选，绝不自动打开。
+ */
+const caps = ref({ image_edit: false, reference_lock: false });
+
+const MOSS_PRESET = { base_url: "http://127.0.0.1:8188/v1", hint: "本地 MOSS-Image 预设" };
+
+function applyMossPreset() {
+  form.value.base_url = MOSS_PRESET.base_url;
+  form.value.protocol = "openai";
+  if (!form.value.name) form.value.name = "MOSS-Image（本地）";
+  ElMessage.info("已填入本地 MOSS 地址：先部署并启动 MOSS，再点「体检」验证连通");
+}
+
 /** 当前能力的计价字段，以及用户填的值（空 = 未定价）。 */
 const priceFields = computed(() => PRICE_FIELDS[props.kind] ?? []);
 const priceValues = ref<Record<string, number | undefined>>({});
@@ -111,9 +127,21 @@ watch(
     priceValues.value = Object.fromEntries(
       Object.entries(pricing).filter(([, value]) => typeof value === "number"),
     ) as Record<string, number>;
+
+    const capabilities = (editing?.capabilities ?? {}) as Record<string, boolean>;
+    caps.value = {
+      image_edit: Boolean(capabilities.image_edit),
+      reference_lock: Boolean(capabilities.reference_lock),
+    };
   },
   { immediate: true },
 );
+
+/** 图像能力：text_to_image 只要配了模型就成立，另外两个由用户勾。 */
+function buildCapabilities(): Record<string, boolean> {
+  if (props.kind !== "image") return {};
+  return { text_to_image: true, ...caps.value };
+}
 
 /** 只把填了的框放进 pricing，空着的不提交（否则会被当成 0 元）。 */
 function buildPricing(): Record<string, number> {
@@ -160,6 +188,7 @@ async function save() {
         context_window: form.value.context_window ?? null,
         max_output_tokens: form.value.max_output_tokens ?? null,
         pricing: buildPricing(),
+        capabilities: buildCapabilities(),
       };
       // 不填 = 不改密钥；填了才提交
       if (apiKey.value) patch.api_key = apiKey.value;
@@ -169,6 +198,7 @@ async function save() {
         ...form.value,
         api_key: apiKey.value,
         pricing: buildPricing(),
+        capabilities: buildCapabilities(),
       });
     }
     ElMessage.success(isEdit.value ? "已保存" : "已添加");
@@ -198,6 +228,13 @@ async function save() {
         base_url
         <input v-model="form.base_url" placeholder="https://网关/v1" />
       </label>
+
+      <div v-if="kind === 'image'" class="pv-models">
+        <button type="button" class="ghost" @click="applyMossPreset">{{ MOSS_PRESET.hint }}</button>
+        <span class="pv-inline-hint">
+          MOSS 不随项目分发（AGENTS.md §2.4），需要你自行部署；地址不通时插图降级成场景卡。
+        </span>
+      </div>
 
       <label>
         模型
@@ -264,6 +301,21 @@ async function save() {
       </label>
 
       <p class="pv-hint">密钥只写不读：这里永远不会显示明文，接口也只回打码值。</p>
+
+      <fieldset v-if="kind === 'image'" class="pv-pricing">
+        <legend>能力（决定插图的一致性档位）</legend>
+        <label class="pv-check">
+          <input v-model="caps.image_edit" type="checkbox" />
+          支持改图 / 图生图（image_edit）
+        </label>
+        <label class="pv-check">
+          <input v-model="caps.reference_lock" type="checkbox" />
+          允许锁定参考图（reference_lock，强一致）
+        </label>
+        <p class="pv-hint">
+          这项探测不出来，只能手动勾。都不勾 = 氛围插画（不画人脸）；勾得越多越像同一角色，越容易画失败。
+        </p>
+      </fieldset>
 
       <fieldset v-if="priceFields.length" class="pv-pricing">
         <legend>计价</legend>

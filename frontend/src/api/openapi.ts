@@ -433,6 +433,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chats/{chat_id}/messages/{message_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Message
+         * @description 删一条消息。用户的问题和 AI 的回答都能删，删完引用与轨迹一起走。
+         */
+        delete: operations["delete_message_api_chats__chat_id__messages__message_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cost/estimate": {
         parameters: {
             query?: never;
@@ -444,6 +464,137 @@ export interface paths {
         put?: never;
         /** Estimate */
         post: operations["estimate_api_cost_estimate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{book_id}/chapters/{idx}/scenes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Scenes
+         * @description 该章的场景卡。没有场景（还没跑摘要）就返回空列表 + 当前图像能力。
+         */
+        get: operations["list_scenes_api_books__book_id__chapters__idx__scenes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/scenes/{scene_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Scene */
+        patch: operations["update_scene_api_scenes__scene_id__patch"];
+        trace?: never;
+    };
+    "/api/scenes/{scene_id}/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Regenerate
+         * @description 重新生成这个场景的图（入队，不阻塞请求）。
+         */
+        post: operations["regenerate_api_scenes__scene_id__image_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/scenes/{scene_id}/image/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Image File */
+        get: operations["get_image_file_api_scenes__scene_id__image_file_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{book_id}/images/prefetch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prefetch
+         * @description 按优先级预生成插图。默认只跑当前章 + 下一章，全书顺序要显式选。
+         */
+        post: operations["prefetch_api_books__book_id__images_prefetch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{book_id}/images/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Image Status */
+        get: operations["image_status_api_books__book_id__images_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{book_id}/images/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Images
+         * @description 把已生成的插图打包下载（zip 里带 manifest.json，含每张图的提示词与场景文案）。
+         */
+        get: operations["export_images_api_books__book_id__images_export_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -777,6 +928,74 @@ export interface components {
             detail?: components["schemas"]["ValidationError"][];
         };
         /**
+         * ImageProviderOut
+         * @description 当前图像能力：UI 顶部那句「可用 / 降级 / 未配置」+ 一致性档位。
+         */
+        ImageProviderOut: {
+            /**
+             * State
+             * @default missing
+             * @enum {string}
+             */
+            state: "ready" | "degraded" | "missing";
+            /**
+             * Label
+             * @default
+             */
+            label: string;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /**
+             * Tier
+             * @default ambient
+             * @enum {string}
+             */
+            tier: "ambient" | "character" | "reference";
+            /** Capabilities */
+            capabilities?: {
+                [key: string]: boolean;
+            };
+        };
+        /** ImageStatusOut */
+        ImageStatusOut: {
+            /** Book Id */
+            book_id: number;
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+            /**
+             * Pending
+             * @default 0
+             */
+            pending: number;
+            /**
+             * Queued
+             * @default 0
+             */
+            queued: number;
+            /**
+             * Generating
+             * @default 0
+             */
+            generating: number;
+            /**
+             * Ready
+             * @default 0
+             */
+            ready: number;
+            /**
+             * Failed
+             * @default 0
+             */
+            failed: number;
+            provider?: components["schemas"]["ImageProviderOut"];
+        };
+        /**
          * IndexEnqueued
          * @description 入队结果：新排了多少任务、按类型各多少（已存在的幂等任务不重复计）。
          */
@@ -1008,6 +1227,71 @@ export interface components {
             /** Doc Hint */
             doc_hint: string;
         };
+        /**
+         * PrefetchRequest
+         * @description 预生成请求。
+         *
+         *     - `scope=current_next`：当前阅读章 + 下一章（默认，最省额度）
+         *     - `scope=range`：显式给 `chapter_from` / `chapter_to`
+         *     - `scope=all`：全书顺序（批量行为，用户必须显式点）
+         *
+         *     张数：`per_chapter_max` 是每章上限（0 = 全关，1–4），
+         *     `per_chapter_min` 是「可用场景少于它就不画」的门槛——短章、过渡章因此可以是 0 张。
+         */
+        PrefetchRequest: {
+            /**
+             * Scope
+             * @default current_next
+             * @enum {string}
+             */
+            scope: "current_next" | "range" | "all";
+            /**
+             * Chapter From
+             * @default 0
+             */
+            chapter_from: number;
+            /** Chapter To */
+            chapter_to?: number | null;
+            /**
+             * Per Chapter Min
+             * @default 0
+             */
+            per_chapter_min: number;
+            /**
+             * Per Chapter Max
+             * @default 1
+             */
+            per_chapter_max: number;
+            /**
+             * Force
+             * @default false
+             */
+            force: boolean;
+        };
+        /** PrefetchResult */
+        PrefetchResult: {
+            /**
+             * Enqueued
+             * @default 0
+             */
+            enqueued: number;
+            /**
+             * Skipped Chapters
+             * @default 0
+             */
+            skipped_chapters: number;
+            /** Chapters */
+            chapters?: number[];
+            /** By Priority */
+            by_priority?: {
+                [key: string]: number;
+            };
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+        };
         /** ProgressIn */
         ProgressIn: {
             /** Chapter Idx */
@@ -1229,6 +1513,89 @@ export interface components {
         RebuildOut: {
             /** Chapter Count */
             chapter_count: number;
+        };
+        /** SceneListOut */
+        SceneListOut: {
+            /** Book Id */
+            book_id: number;
+            /** Chapter Idx */
+            chapter_idx: number;
+            /**
+             * Chapter Title
+             * @default
+             */
+            chapter_title: string;
+            provider?: components["schemas"]["ImageProviderOut"];
+            /** Scenes */
+            scenes?: components["schemas"]["SceneOut"][];
+        };
+        /** SceneOut */
+        SceneOut: {
+            /** Id */
+            id: number;
+            /** Chapter Id */
+            chapter_id: number;
+            /** Idx */
+            idx: number;
+            /**
+             * Seg Start
+             * @default 0
+             */
+            seg_start: number;
+            /**
+             * Seg End
+             * @default 0
+             */
+            seg_end: number;
+            /**
+             * Beat
+             * @default
+             */
+            beat: string;
+            /**
+             * Prompt
+             * @default
+             */
+            prompt: string;
+            /**
+             * Style
+             * @default
+             */
+            style: string;
+            /** Seed */
+            seed?: number | null;
+            /**
+             * Image Status
+             * @default pending
+             * @enum {string}
+             */
+            image_status: "pending" | "queued" | "generating" | "ready" | "failed";
+            /** Image Url */
+            image_url?: string | null;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+            /**
+             * Attempts
+             * @default 0
+             */
+            attempts: number;
+        };
+        /**
+         * SceneUpdate
+         * @description 场景卡上的「改文案 / 改提示词」：只动可编辑字段，不动已生成的图。
+         */
+        SceneUpdate: {
+            /** Beat */
+            beat?: string | null;
+            /** Prompt */
+            prompt?: string | null;
+            /** Style */
+            style?: string | null;
+            /** Seed */
+            seed?: number | null;
         };
         /** SearchHitOut */
         SearchHitOut: {
@@ -2487,6 +2854,36 @@ export interface operations {
             };
         };
     };
+    delete_message_api_chats__chat_id__messages__message_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: number;
+                message_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     estimate_api_cost_estimate_post: {
         parameters: {
             query?: never;
@@ -2507,6 +2904,234 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CostEstimateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_scenes_api_books__book_id__chapters__idx__scenes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                book_id: number;
+                idx: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SceneListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_scene_api_scenes__scene_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scene_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SceneUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SceneOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    regenerate_api_scenes__scene_id__image_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scene_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_image_file_api_scenes__scene_id__image_file_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scene_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    prefetch_api_books__book_id__images_prefetch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                book_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrefetchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrefetchResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    image_status_api_books__book_id__images_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                book_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageStatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_images_api_books__book_id__images_export_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                book_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

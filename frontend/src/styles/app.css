@@ -766,6 +766,16 @@ button:disabled {
   display: grid;
   gap: 5px;
 }
+/* 勾选行：横排，别继承上面 grid 的整行布局 */
+.pv-form label.pv-check {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.pv-form label.pv-check input[type="checkbox"] {
+  width: auto;
+  padding: 0;
+}
 .pv-form input,
 .pv-form select {
   padding: 7px 9px;

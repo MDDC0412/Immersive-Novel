@@ -5,9 +5,12 @@ import { ElMessage } from "element-plus";
 
 import { booksApi, type Book, type ChapterDetail, type ChapterSummary } from "@/api/books";
 import type { Citation } from "@/api/chat";
+import { imagesApi, type ImageProvider, type ImageStatus, type SceneOut } from "@/api/images";
 import ChapterNav from "@/components/ChapterNav.vue";
 import ChapterToc from "@/components/ChapterToc.vue";
 import ChatPanel from "@/components/ChatPanel.vue";
+import SceneBackground from "@/components/SceneBackground.vue";
+import ScenePanel from "@/components/ScenePanel.vue";
 import { useAutoCenter } from "@/composables/useAutoCenter";
 import { usePlayerStore } from "@/stores/player";
 
@@ -26,6 +29,11 @@ const chapters = ref<ChapterSummary[]>([]);
 const current = ref<ChapterDetail | null>(null);
 const tocOpen = ref(false);
 const chatOpen = ref(false);
+const scenesOpen = ref(false);
+const scenes = ref<SceneOut[]>([]);
+const sceneProvider = ref<ImageProvider | null>(null);
+const imageStatus = ref<ImageStatus | null>(null);
+const bgEnabled = ref(localStorage.getItem("novel:scene-bg") !== "0");
 const skin = ref<"read" | "play">("read");
 const fontSize = ref(19);
 const loading = ref(false);
@@ -55,10 +63,52 @@ async function loadChapter(idx: number, options: { reset?: boolean } = {}) {
     void booksApi
       .saveProgress(props.bookId, { chapter_idx: idx, utterance_idx: 0, mode: "text", audio_ms: 0 })
       .catch(() => undefined);
+    // 场景卡与插图是「有更好、没有也能读」的东西：失败只清空，不打断阅读
+    void loadScenes(idx);
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : "章节加载失败");
   } finally {
     loading.value = false;
+  }
+}
+
+async function loadScenes(idx: number) {
+  try {
+    const data = await imagesApi.scenes(props.bookId, idx);
+    scenes.value = data.scenes ?? [];
+    sceneProvider.value = data.provider ?? null;
+    imageStatus.value = await imagesApi.status(props.bookId);
+  } catch {
+    scenes.value = [];
+  }
+}
+
+/** 有图在排队/生成时轻量轮询：生成完自动换上新图，不用用户手动刷新。 */
+let sceneTimer: number | undefined;
+watch(
+  () => (imageStatus.value?.queued ?? 0) + (imageStatus.value?.generating ?? 0),
+  (pending) => {
+    window.clearInterval(sceneTimer);
+    if (pending <= 0) return;
+    sceneTimer = window.setInterval(() => {
+      const idx = current.value?.idx;
+      if (idx !== undefined) void loadScenes(idx);
+    }, 4000);
+  },
+);
+
+function toggleBackground() {
+  bgEnabled.value = !bgEnabled.value;
+  localStorage.setItem("novel:scene-bg", bgEnabled.value ? "1" : "0");
+}
+
+async function onRegenerate(sceneId: number) {
+  try {
+    await imagesApi.regenerate(sceneId);
+    ElMessage.success("已排队，画完会自动出现");
+    if (current.value) await loadScenes(current.value.idx);
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : "排队失败");
   }
 }
 
@@ -221,6 +271,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKey);
+  window.clearInterval(sceneTimer);
   player.stop();
   document.documentElement.dataset.skin = "read";
 });
@@ -228,7 +279,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="reader">
-    <div v-if="skin === 'play'" class="scene-bg" aria-hidden="true"></div>
+    <SceneBackground :scenes="scenes" :enabled="bgEnabled" />
 
     <header class="reader-head">
       <button class="ghost" @click="router.push({ name: 'shelf' })">← 书架</button>
@@ -239,6 +290,7 @@ onBeforeUnmount(() => {
       <div class="tools">
         <ChapterNav compact :can-prev="canPrev" :can-next="canNext" @prev="go(-1)" @next="go(1)" />
         <button class="ghost" @click="tocOpen = true">目录</button>
+        <button class="ghost" @click="scenesOpen = true">场景</button>
         <button class="ghost" @click="chatOpen = true">书灵</button>
         <button class="ghost" @click="bumpFont">
           A{{ fontSize > 19 ? "＋" : "" }}
@@ -257,7 +309,7 @@ onBeforeUnmount(() => {
           {{ (current?.char_count ?? 0).toLocaleString() }} 字
         </p>
 
-        <article class="prose">
+        <article class="prose" spellcheck="false">
           <p v-for="seg in current?.segments ?? []" :key="seg.idx" :data-seg="seg.idx">
             <template v-if="(player.bySegment.get(seg.idx) ?? []).length">
               <span
@@ -352,5 +404,21 @@ onBeforeUnmount(() => {
     </el-drawer>
 
     <ChatPanel :book-id="props.bookId" :open="chatOpen" @close="chatOpen = false" @cite="onCite" />
+
+    <el-drawer v-model="scenesOpen" title="场景与插图" size="440px" direction="rtl">
+      <ScenePanel
+        :book-id="props.bookId"
+        :chapter-idx="current?.idx ?? 0"
+        :chapter-title="chapterTitle"
+        :scenes="scenes"
+        :status="imageStatus"
+        :provider="sceneProvider"
+        :loading="loading"
+        :bg-enabled="bgEnabled"
+        @toggle-bg="toggleBackground"
+        @refresh="() => current && loadScenes(current.idx)"
+        @regenerate="onRegenerate"
+      />
+    </el-drawer>
   </div>
 </template>

@@ -1,0 +1,488 @@
+<script setup lang="ts">
+import { computed, reactive, ref } from "vue";
+import { useRouter } from "vue-router";
+import { ElMessage } from "element-plus";
+
+import { imagesApi, type ImageProvider, type ImageStatus, type SceneOut } from "@/api/images";
+
+/**
+ * 场景卡抽屉：把「这一章该画哪几幕」摊开给用户看。
+ *
+ * 三件事按重要性排序：
+ * 1. **能力先说清楚**：没配置图像模型时只出场景卡 + 可复制的提示词，绝不显示「失败」吓人；
+ * 2. **额度可控**：默认只跑当前章 + 下一章，每章张数上限 >3 时明确提醒；
+ * 3. **失败不阻塞**：占位卡里写清原因，阅读器照常能读。
+ */
+const props = defineProps<{
+  bookId: number;
+  chapterIdx: number;
+  chapterTitle: string;
+  scenes: SceneOut[];
+  status: ImageStatus | null;
+  provider: ImageProvider | null;
+  loading: boolean;
+  bgEnabled: boolean;
+}>();
+
+const emit = defineEmits<{
+  close: [];
+  refresh: [];
+  regenerate: [sceneId: number];
+  "toggle-bg": [];
+}>();
+const router = useRouter();
+
+const STATUS_LABEL: Record<string, string> = {
+  pending: "待生成",
+  queued: "排队中",
+  generating: "生成中",
+  ready: "已就绪",
+  failed: "生成失败",
+};
+const TIER_LABEL: Record<string, string> = {
+  ambient: "氛围插画（不画人脸）",
+  character: "角色卡（固定 seed）",
+  reference: "参考图锁定（强一致）",
+};
+
+const form = reactive({
+  scope: "current_next" as "current_next" | "range" | "all",
+  min: 0,
+  max: 1,
+  from: 1,
+  to: 1,
+});
+const busy = ref(false);
+const editingId = ref<number | null>(null);
+const draft = reactive({ beat: "", prompt: "" });
+
+const readyCount = computed(() => props.status?.ready ?? 0);
+const totalCount = computed(() => props.status?.total ?? 0);
+const progress = computed(() =>
+  totalCount.value ? Math.round((readyCount.value / totalCount.value) * 100) : 0,
+);
+const maxWarning = computed(() => form.max > 3);
+const providerMissing = computed(() => (props.provider?.state ?? "missing") === "missing");
+
+function statusOf(scene: SceneOut): string {
+  return STATUS_LABEL[scene.image_status] ?? scene.image_status;
+}
+
+function openEdit(scene: SceneOut) {
+  editingId.value = scene.id;
+  draft.beat = scene.beat;
+  draft.prompt = scene.prompt;
+}
+
+async function saveEdit(scene: SceneOut) {
+  try {
+    await imagesApi.updateScene(scene.id, { beat: draft.beat, prompt: draft.prompt });
+    editingId.value = null;
+    ElMessage.success("场景已更新");
+    emit("refresh");
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : "保存失败");
+  }
+}
+
+async function copyPrompt(scene: SceneOut) {
+  try {
+    await navigator.clipboard.writeText(scene.prompt);
+    ElMessage.success("提示词已复制，可以贴到任何图像工具里用");
+  } catch {
+    ElMessage.warning("浏览器不让写剪贴板，请手动选中提示词复制");
+  }
+}
+
+async function runPrefetch() {
+  if (form.max === 0) {
+    ElMessage.info("每章张数是 0：不会生成任何图。调大上限再来。");
+    return;
+  }
+  busy.value = true;
+  try {
+    const result = await imagesApi.prefetch(props.bookId, {
+      scope: form.scope,
+      chapter_from: Math.max(0, form.from - 1),
+      chapter_to: Math.max(0, form.to - 1),
+      per_chapter_min: form.min,
+      per_chapter_max: form.max,
+      force: false,
+    });
+    if (result.enqueued > 0) {
+      ElMessage.success(`已排入 ${result.enqueued} 张图（当前章优先，下一章其次）`);
+    } else {
+      ElMessage.info(result.detail || "没有需要生成的图");
+    }
+    emit("refresh");
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : "预生成失败");
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function exportZip() {
+  try {
+    const resp = await fetch(imagesApi.exportUrl(props.bookId));
+    if (!resp.ok) {
+      const body = (await resp.json().catch(() => null)) as { error?: { message?: string } } | null;
+      throw new Error(body?.error?.message ?? "导出失败");
+    }
+    const disposition = resp.headers.get("content-disposition") ?? "";
+    const match = /filename\*=UTF-8''([^;]+)/.exec(disposition);
+    const filename = match ? decodeURIComponent(match[1]) : "插图.zip";
+    const url = URL.createObjectURL(await resp.blob());
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : "导出失败");
+  }
+}
+</script>
+
+<template>
+  <div class="scene-panel">
+    <!-- 能力：先说清楚现在能不能画 -->
+    <section class="card banner" :class="provider?.state ?? 'missing'">
+      <div class="banner-main">
+        <b>{{ providerMissing ? "未配置图像模型" : provider?.label }}</b>
+        <span v-if="provider?.tier" class="tier">当前档位：{{ TIER_LABEL[provider.tier] }}</span>
+        <p v-if="providerMissing">
+          插图会降级成「场景卡 + 可复制的提示词」，阅读不受影响。
+        </p>
+        <p v-else-if="provider?.detail" class="warn-text">{{ provider.detail }}</p>
+      </div>
+      <button v-if="providerMissing" class="link" @click="router.push('/providers')">
+        去配置 →
+      </button>
+    </section>
+
+    <!-- 进度 -->
+    <section class="card">
+      <div class="row-between">
+        <b>全书插图进度</b>
+        <span class="muted">{{ readyCount }} / {{ totalCount }} 张</span>
+      </div>
+      <div class="bar"><i :style="{ width: progress + '%' }"></i></div>
+      <p class="muted small">
+        第 {{ chapterIdx + 1 }} 章《{{ chapterTitle }}》有 {{ scenes.length }} 个场景
+      </p>
+      <div class="row-between bg-row">
+        <span class="muted small">阅读时的插图背景</span>
+        <button class="ghost-btn" :class="{ on: bgEnabled }" @click="emit('toggle-bg')">
+          {{ bgEnabled ? "显示中" : "已隐藏" }}
+        </button>
+      </div>
+    </section>
+
+    <!-- 预生成：额度旋钮 -->
+    <section class="card">
+      <div class="row-between"><b>预生成</b><span class="muted small">默认只跑当前章 + 下一章</span></div>
+      <div class="controls">
+        <label>
+          范围
+          <select v-model="form.scope">
+            <option value="current_next">当前章 + 下一章</option>
+            <option value="range">指定章节</option>
+            <option value="all">全书顺序</option>
+          </select>
+        </label>
+        <template v-if="form.scope === 'range'">
+          <label>从 <input v-model.number="form.from" type="number" min="1" /></label>
+          <label>到 <input v-model.number="form.to" type="number" min="1" /></label>
+        </template>
+        <label>
+          每章至少
+          <input v-model.number="form.min" type="number" min="0" max="4" />
+        </label>
+        <label>
+          最多
+          <input v-model.number="form.max" type="number" min="0" max="4" />
+        </label>
+      </div>
+      <p v-if="maxWarning" class="warn-text small">
+        每章超过 3 张会明显吃 API 额度，确认前先只跑一章看看效果。
+      </p>
+      <p v-if="form.max === 0" class="muted small">上限为 0 = 关闭生图，只保留场景卡。</p>
+      <div class="row-between">
+        <button class="primary" :disabled="busy || providerMissing" @click="runPrefetch">
+          {{ busy ? "排队中…" : "开始生成" }}
+        </button>
+        <button class="ghost-btn" @click="exportZip">导出本书插图</button>
+      </div>
+    </section>
+
+    <!-- 场景卡 -->
+    <section class="cards" :class="{ loading }">
+      <article v-for="scene in scenes" :key="scene.id" class="scene-card">
+        <div class="thumb" :class="scene.image_status">
+          <img v-if="scene.image_url" :src="scene.image_url" :alt="scene.beat" loading="lazy" />
+          <div v-else class="placeholder">
+            <span>{{ scene.image_status === "failed" ? "这张没画成" : "还没画" }}</span>
+          </div>
+          <span class="chip" :class="scene.image_status">{{ statusOf(scene) }}</span>
+        </div>
+
+        <p class="beat">{{ scene.beat || "（这一幕没有文案）" }}</p>
+        <p v-if="scene.error" class="warn-text small">{{ scene.error }}</p>
+
+        <div class="actions">
+          <button class="ghost-btn" @click="openEdit(scene)">提示词</button>
+          <button class="ghost-btn" @click="copyPrompt(scene)">复制</button>
+          <button
+            class="ghost-btn"
+            :disabled="providerMissing"
+            @click="emit('regenerate', scene.id)"
+          >
+            重新生成
+          </button>
+        </div>
+
+        <div v-if="editingId === scene.id" class="edit">
+          <textarea v-model="draft.prompt" rows="4" spellcheck="false"></textarea>
+          <div class="actions">
+            <button class="primary" @click="saveEdit(scene)">保存</button>
+            <button class="ghost-btn" @click="editingId = null">取消</button>
+          </div>
+        </div>
+      </article>
+
+      <p v-if="!scenes.length" class="empty">
+        这一章还没有场景。先到书架给这本书跑「索引 / 入库」，摘要里会带出 2–5 个场景。
+      </p>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.scene-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.card {
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-md);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--bg);
+}
+.banner {
+  display: flex;
+  gap: var(--sp-3);
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.banner.missing {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--hair));
+}
+.banner-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.banner p {
+  margin: 0;
+  color: var(--fg-3);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.tier {
+  font-size: var(--fs-micro);
+  letter-spacing: 0.12em;
+  color: var(--accent-2);
+}
+.row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
+}
+.muted {
+  color: var(--fg-3);
+}
+.small {
+  font-size: 12px;
+  line-height: 1.7;
+  margin: var(--sp-1) 0 0;
+}
+.warn-text {
+  color: var(--accent);
+}
+.bar {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--hair);
+  overflow: hidden;
+}
+.bar i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width var(--dur-mid) var(--ease-out);
+}
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-2);
+  font-size: 12px;
+  color: var(--fg-2);
+}
+.controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.controls select,
+.controls input {
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  padding: 4px 6px;
+  font-size: 12px;
+}
+.controls input[type="number"] {
+  width: 52px;
+}
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--sp-3);
+}
+.cards.loading {
+  opacity: 0.6;
+}
+.scene-card {
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-md);
+  padding: var(--sp-2);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.thumb {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-2);
+}
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.placeholder {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--fg-3);
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  background: repeating-linear-gradient(
+    45deg,
+    transparent 0 10px,
+    color-mix(in srgb, var(--fg-3) 8%, transparent) 10px 20px
+  );
+}
+.thumb.failed {
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.chip {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  font-size: var(--fs-micro);
+  letter-spacing: 0.1em;
+  padding: 2px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--glass);
+  color: var(--fg-2);
+}
+.chip.ready {
+  color: var(--accent-2);
+}
+.chip.failed {
+  color: var(--accent);
+}
+.beat {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--fg-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+.ghost-btn,
+.primary,
+.link {
+  border: 1px solid var(--hair);
+  background: none;
+  color: var(--fg-2);
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-family: var(--font-ui);
+}
+.ghost-btn:hover {
+  border-color: var(--accent-2);
+  color: var(--fg);
+}
+.ghost-btn.on {
+  border-color: var(--accent-2);
+  color: var(--accent-2);
+}
+.bg-row {
+  margin-top: var(--sp-2);
+  margin-bottom: 0;
+}
+.primary {
+  border-color: var(--accent-2);
+  color: var(--accent-2);
+}
+.primary:disabled,
+.ghost-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.link {
+  border: none;
+  color: var(--accent);
+  padding: 0;
+}
+.edit textarea {
+  width: 100%;
+  resize: vertical;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  padding: var(--sp-2);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.empty {
+  margin: var(--sp-4) 0;
+  color: var(--fg-3);
+  font-size: 12px;
+  line-height: 1.8;
+}
+</style>

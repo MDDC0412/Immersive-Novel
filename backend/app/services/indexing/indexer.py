@@ -35,6 +35,7 @@ from app.db.models import (
 from app.providers import embed as embed_provider
 from app.providers.llm import ReasoningLevel
 from app.services import providers as provider_service
+from app.services.indexing import bm25
 from app.services.indexing.chunk import DEFAULT_TARGET_CHARS, STRATEGIES, Unit, split_chapter
 from app.services.indexing.summarize import summarize_book, summarize_chapter
 from app.services.indexing.vector_store import vector_store
@@ -45,6 +46,7 @@ logger = logging.getLogger("novel.indexing")
 
 KIND_CHUNK = "chunk"
 KIND_EMBED = "embed"
+KIND_BM25 = "bm25"
 KIND_SUMMARY = "summary"
 KIND_BOOK_SUMMARY = "book_summary"
 
@@ -228,6 +230,38 @@ async def handle_embed(session: AsyncSession, job: TaskJob) -> None:
 
 
 # --------------------------------------------------------------------------- #
+# BM25 倒排
+# --------------------------------------------------------------------------- #
+async def handle_bm25(session: AsyncSession, job: TaskJob) -> None:
+    """为一本书重建关键词倒排（词级 + 字符 bigram）。纯本地计算，零额度。"""
+    book_id = job.ref_id or 0
+    book = await session.get(Book, book_id)
+    if book is None:
+        raise AppError(ErrorCode.NOT_FOUND, "要建倒排的那本书不存在。", status_code=404)
+
+    # 和向量化同理：倒排依赖分块，并发下可能抢跑
+    for _ in range(_WAIT_ROUNDS):
+        pending = int(
+            await session.scalar(
+                select(func.count())
+                .select_from(TaskJob)
+                .where(
+                    TaskJob.book_id == book_id,
+                    TaskJob.kind == KIND_CHUNK,
+                    TaskJob.status.in_(("queued", "running")),
+                )
+            )
+            or 0
+        )
+        if not pending:
+            break
+        await asyncio.sleep(_WAIT_SECONDS)
+
+    rows = await bm25.index_book(session, book_id)
+    logger.info("书 %s 倒排完成：%d 行", book_id, rows)
+
+
+# --------------------------------------------------------------------------- #
 # 章节摘要
 # --------------------------------------------------------------------------- #
 async def handle_summary(session: AsyncSession, job: TaskJob) -> None:
@@ -402,9 +436,10 @@ async def handle_book_summary(session: AsyncSession, job: TaskJob) -> None:
 # 注册与编排
 # --------------------------------------------------------------------------- #
 def install() -> None:
-    """把四类任务注册进队列。由 lifespan 在 queue.start() 之前调用。"""
+    """把五类任务注册进队列。由 lifespan 在 queue.start() 之前调用。"""
     register(KIND_CHUNK, handle_chunk)
     register(KIND_EMBED, handle_embed)
+    register(KIND_BM25, handle_bm25)
     register(KIND_SUMMARY, handle_summary)
     register(KIND_BOOK_SUMMARY, handle_book_summary)
 
@@ -493,6 +528,11 @@ async def enqueue_book_index(
                 payload_json=payload_json,
             )
         )
+
+    # 关键词倒排：只要这次动过分块，就必须重建（否则 BM25 会缺块）
+    jobs.append(
+        await queue.enqueue(session, KIND_BM25, book_id=book_id, ref_id=book_id, priority=2)
+    )
     return jobs
 
 

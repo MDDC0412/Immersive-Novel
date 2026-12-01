@@ -44,6 +44,7 @@ DEFAULT_KIND_LIMITS: dict[str, int] = {
     "book_summary": 1,
     "embed": 6,  # 向量化：纯 IO，可以多挂几个
     "chunk": 4,  # 分块：真正吃 CPU，与进程池 worker 数对齐，多了只会在池里排队
+    "bm25": 1,  # 倒排：全表 GROUP BY 重算 df，串行更稳
 }
 
 

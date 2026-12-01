@@ -441,10 +441,15 @@ started → step* → retrieval → delta* → citations → done
 ```sql
 entities(
   id, book_id, canonical_name, description,
-  first_chapter_id, source                        -- llm|rule
+  appearance, image_seed,                          -- M4 角色卡：英文外貌 + 固定 seed
+  first_chapter_id, source                         -- llm|rule
 )
 entity_aliases(
   id, entity_id, alias, UNIQUE(book_id, alias)
+)
+
+scene_cast(                                       -- M4 每幕手动出场名单
+  scene_id, entity_id, PRIMARY KEY(scene_id, entity_id)
 )
 
 scenes(
@@ -639,7 +644,10 @@ BM25 这一路很关键：倒排表本就是全库共享的（一个 token 的 p
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | POST | `/api/books/{id}/scenes/split` | 触发场景切分（入队）——**M4 未做**：场景来自 M3 摘要，不再重复切分 |
-| GET | `/api/books/{id}/chapters/{idx}/scenes` | 场景卡列表（含当前图像能力与一致性档位） |
+| GET | `/api/books/{id}/characters` | 角色卡列表（只列看起来像人的实体，含别名/外貌/seed） |
+| PATCH | `/api/characters/{id}` | 改外貌描述 / 固定 seed（seed=null 回到按名字派生） |
+| PATCH | `/api/scenes/{id}/cast` | 手动指定本幕出场角色；`locked=false` 回到自动识别 |
+| GET | `/api/books/{id}/chapters/{idx}/scenes` | 场景卡列表（含当前图像能力、一致性档位、每幕出场角色） |
 | PATCH | `/api/scenes/{id}` | 改文案 / 提示词 / 风格 / seed（不动已生成的图） |
 | POST | `/api/scenes/{id}/image` | 生成/重生成（按优先级入队，202）；body 可带 `aspect_ratio` / `upscale` |
 | GET | `/api/scenes/{id}/image/file` | 取当前生效的那张图 |

@@ -68,6 +68,11 @@ def decode_bytes(raw: bytes) -> str:
     if raw.startswith(b"\xef\xbb\xbf"):
         return raw.decode("utf-8-sig", errors="replace")
 
+    # Windows 记事本的「Unicode」= UTF-16 LE 带 BOM；「Unicode big endian」= BE 带 BOM。
+    # 这两个前缀和 UTF-8 BOM 不会冲突，先认掉。
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16", errors="replace")
+
     try:
         return raw.decode("utf-8")
     except UnicodeDecodeError:
@@ -102,12 +107,15 @@ def _cjk_ratio(text: str, sample: int = 20000) -> float:
 def _guess_title_from_text(text: str, fallback: str) -> str:
     """从开头几行猜书名。
 
-    第一行常常本身就写着「《三体》（实体校对版）作者：刘慈欣」这类内容，
-    直接拿去当书名，界面上再套一层书名号就成了「《《三体》…》」。
-    所以先剥掉行首行尾的书名号。
+    第一行常常是「《三体》（实体校对版1-3全本）作者：刘慈欣」这类整行信息。
+    只剥两侧的书名号是不够的：左边剥掉、右边没剥，界面套上书名号就成了
+    「《三体》（…）作者：刘慈欣》」。所以优先取 `《…》` 里的正文。
     """
     for line in text.split("\n")[:5]:
-        s = line.strip().lstrip("#").strip().strip("《》").strip()
+        s = line.strip().lstrip("#").strip()
+        marked = re.match(r"^《([^》]{1,40})》", s)
+        if marked:
+            return marked.group(1).strip()
         if 2 <= len(s) <= 30 and not s.endswith(("。", "！", "？", "…", "，", "；")):
             return s
     return fallback

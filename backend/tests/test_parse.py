@@ -58,14 +58,12 @@ def test_latin_text_is_not_forced_into_gb18030():
 
 
 def test_title_strips_book_marks():
-    """首行自带书名号时不能再套一层，否则界面出现《《三体》…》。"""
-    raw = "《三体》（实体校对版1-3全本）作者：刘慈欣\n\n正文开始。".encode()
-    text = decode_bytes(raw)
+    """首行自带书名号时不能再套一层，也不该留下半个书名号。"""
     from app.services.ingest.dispatch import _guess_title_from_text
 
+    text = "《三体》（实体校对版1-3全本）作者：刘慈欣\n\n正文开始。"
     title = _guess_title_from_text(text, "兜底书名")
-    assert not title.startswith("《")
-    assert "三体" in title
+    assert title == "三体", f"书名提取不对：{title!r}"
 
 
 def test_txt_utf8_bom(tmp_path):
@@ -74,6 +72,16 @@ def test_txt_utf8_bom(tmp_path):
     doc = parse_file(p)
     assert doc.text.startswith("第一章")
     assert "\ufeff" not in doc.text
+
+
+def test_txt_utf16_bom(tmp_path):
+    """Windows 记事本另存的「Unicode」是 UTF-16 LE 带 BOM，必须认得。"""
+    for name, encoding in (("le.txt", "utf-16"), ("be.txt", "utf-16")):
+        path = tmp_path / name
+        path.write_bytes(CN_TEXT.encode(encoding))
+        doc = parse_file(path)
+        assert "雾就浓了" in doc.text, f"{name} 解码失败"
+        assert "\x00" not in doc.text
 
 
 def test_md_keeps_structure(tmp_path):

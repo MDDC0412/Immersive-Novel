@@ -1235,6 +1235,32 @@ button:disabled {
   cursor: not-allowed;
 }
 
+/* 计价字段：两列网格，四个框不挤成一竖排 */
+.pv-pricing {
+  margin: 0;
+  padding: var(--sp-3);
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-2) 50%, transparent);
+}
+.pv-pricing legend {
+  padding: 0 6px;
+  font-size: var(--fs-micro);
+  letter-spacing: 0.12em;
+  color: var(--fg-3);
+}
+.pv-pricing-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-3);
+}
+.pv-pricing-grid label {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--fg-2);
+}
+
 /* 成本预估：做成「账单」的样子——项目一栏、数字右对齐等宽、备注压成灰色小字，
    这样一列数字扫下去是齐的；未计入项用朱色竖线标出来，比算出来的钱更值得被看见。 */
 .cost {

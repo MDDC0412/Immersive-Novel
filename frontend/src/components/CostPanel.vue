@@ -39,6 +39,13 @@ const wholeBook = ref(false);
 const estimate = ref<Estimate | null>(null);
 const loading = ref(false);
 
+// 供应商那边保存了单价之后要让面板重算：父组件把 refreshKey 加一即可
+const props = withDefaults(defineProps<{ refreshKey?: number }>(), { refreshKey: 0 });
+watch(
+  () => props.refreshKey,
+  () => void refresh(),
+);
+
 /** 有没有任何一项真的算出钱（都没填单价时是 false）。 */
 const priced = computed(() => (estimate.value?.items ?? []).some((item) => item.cost > 0));
 

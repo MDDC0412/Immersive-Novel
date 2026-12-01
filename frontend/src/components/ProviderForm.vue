@@ -40,6 +40,17 @@ const limitsDetected = ref<boolean | null>(null);
 const loadingModels = ref(false);
 const saving = ref(false);
 
+/**
+ * 单价（元 / 百万 tokens）。四个框分别对应输入、输出、缓存命中输入、缓存命中输出。
+ *
+ * 为什么缓存要单独一栏：多数网关对「命中上下文缓存」的输入按原价的 10%~25% 计费，
+ * 长文档问答里缓存命中率往往很高。价格填全了，成本预估才有意义。
+ * 留空 = 该项不参与计算（成本预估会把「未填单价」明确列出来，不假装免费）。
+ */
+const price = ref<{ input?: number; output?: number; cachedInput?: number; cachedOutput?: number }>(
+  {},
+);
+
 const isEdit = computed(() => props.editing !== null);
 const protocols = computed(() => PROTOCOLS[props.kind] ?? ["openai"]);
 
@@ -81,9 +92,34 @@ watch(
           is_default: editing.is_default,
         }
       : { kind: kind as ProviderIn["kind"], name: "", protocol: "openai", base_url: "", model: "" };
+
+    const pricing = (editing?.pricing ?? {}) as Record<string, number>;
+    price.value = {
+      input: pricing.input ?? undefined,
+      output: pricing.output ?? undefined,
+      cachedInput: pricing.cached_input ?? undefined,
+      cachedOutput: pricing.cached_output ?? undefined,
+    };
   },
   { immediate: true },
 );
+
+/** 只把填了的框放进 pricing，空着的不提交（否则会被当成 0 元）。 */
+function buildPricing(): Record<string, number> {
+  const pricing: Record<string, number> = {};
+  const entries: [string, number | undefined][] = [
+    ["input", price.value.input],
+    ["output", price.value.output],
+    ["cached_input", price.value.cachedInput],
+    ["cached_output", price.value.cachedOutput],
+  ];
+  for (const [key, value] of entries) {
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+      pricing[key] = value;
+    }
+  }
+  return pricing;
+}
 
 async function fetchModels() {
   if (!props.editing) {
@@ -117,12 +153,17 @@ async function save() {
         model: form.value.model,
         context_window: form.value.context_window ?? null,
         max_output_tokens: form.value.max_output_tokens ?? null,
+        pricing: buildPricing(),
       };
       // 不填 = 不改密钥；填了才提交
       if (apiKey.value) patch.api_key = apiKey.value;
       await providersApi.update(props.editing.id, patch);
     } else {
-      await providersApi.create({ ...form.value, api_key: apiKey.value });
+      await providersApi.create({
+        ...form.value,
+        api_key: apiKey.value,
+        pricing: buildPricing(),
+      });
     }
     ElMessage.success(isEdit.value ? "已保存" : "已添加");
     emit("saved");
@@ -217,6 +258,44 @@ async function save() {
       </label>
 
       <p class="pv-hint">密钥只写不读：这里永远不会显示明文，接口也只回打码值。</p>
+
+      <fieldset class="pv-pricing">
+        <legend>计价（元 / 百万 tokens）</legend>
+        <div class="pv-pricing-grid">
+          <label>
+            输入价
+            <input v-model.number="price.input" type="number" min="0" step="0.1" placeholder="留空 = 未定价" />
+          </label>
+          <label>
+            输出价
+            <input v-model.number="price.output" type="number" min="0" step="0.1" placeholder="留空 = 未定价" />
+          </label>
+          <label v-if="kind === 'llm'">
+            缓存输入价
+            <input
+              v-model.number="price.cachedInput"
+              type="number"
+              min="0"
+              step="0.1"
+              placeholder="留空 = 同输入价"
+            />
+          </label>
+          <label v-if="kind === 'llm'">
+            缓存输出价
+            <input
+              v-model.number="price.cachedOutput"
+              type="number"
+              min="0"
+              step="0.1"
+              placeholder="留空 = 同输出价"
+            />
+          </label>
+        </div>
+        <p class="pv-hint">
+          只用于「成本预估」，不影响真实扣费。填了才会算出金额；缓存价指命中上下文缓存时的单价，
+          多数网关约为原价的 10%~25%，长文档问答的命中率通常不低。
+        </p>
+      </fieldset>
 
       <div class="pv-actions">
         <button class="primary" :disabled="saving" @click="save">{{ saving ? "保存中…" : "保存" }}</button>

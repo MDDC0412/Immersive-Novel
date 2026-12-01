@@ -28,6 +28,8 @@ const KINDS: { key: string; label: string; hint: string }[] = [
 const providers = ref<Provider[]>([]);
 const loading = ref(false);
 const checking = ref<number | null>(null);
+/** 供应商一改（尤其改了单价），成本预估就得重算——用它给子组件发个信号。 */
+const priceVersion = ref(0);
 
 const formOpen = ref(false);
 const formKind = ref("llm");
@@ -41,11 +43,26 @@ const groups = computed(() =>
   })),
 );
 
+/** 卡片上的一行单价摘要；没填就整行不显示，不留一个空壳。 */
+function priceLine(pricing: Record<string, unknown> | undefined): string {
+  const read = (key: string) =>
+    typeof pricing?.[key] === "number" ? (pricing[key] as number) : null;
+  const input = read("input");
+  const output = read("output");
+  const cachedInput = read("cached_input");
+  if (input === null && output === null && cachedInput === null) return "";
+  const money = (value: number | null) => (value === null ? "—" : `¥${value}`);
+  const parts = [`输入 ${money(input)}`, `输出 ${money(output)}`];
+  if (cachedInput !== null) parts.push(`缓存输入 ${money(cachedInput)}`);
+  return `单价 ${parts.join(" / ")}（元 / 百万 tokens）`;
+}
+
 async function refresh() {
   loading.value = true;
   try {
     providers.value = await providersApi.list();
     await capability.load();
+    priceVersion.value += 1;
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : "读取供应商失败");
   } finally {
@@ -141,6 +158,7 @@ onMounted(() => void refresh());
             <template v-if="item.context_window"> · 上下文 {{ item.context_window.toLocaleString() }}</template>
             <template v-if="item.max_output_tokens"> · 最大输出 {{ item.max_output_tokens.toLocaleString() }}</template>
           </p>
+          <p v-if="priceLine(item.pricing)" class="pv-line">{{ priceLine(item.pricing) }}</p>
           <p v-if="item.last_check" class="pv-line" :class="{ warn: !item.last_check.ok }">
             体检 {{ item.last_check.ok ? "通过" : "未通过" }} · {{ item.last_check.latency_ms ?? "?" }} ms ·
             {{ item.last_check.detail }}
@@ -169,6 +187,6 @@ onMounted(() => void refresh());
       @saved="refresh"
     />
 
-    <CostPanel />
+    <CostPanel :refresh-key="priceVersion" />
   </div>
 </template>

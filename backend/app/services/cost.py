@@ -197,6 +197,12 @@ async def estimate(
         "问答按每次 8 段原文上下文估；记忆窗口按最近 6 轮",
         "只算模型调用，不含本机 CPU、磁盘与朗读合成",
     ]
+    # 填了缓存单价就说明白：预估按「无缓存命中」算，实际可能更便宜
+    if (
+        _price(llm_pricing, "cached_input") is not None
+        or _price(llm_pricing, "cached_output") is not None
+    ):
+        result.assumptions.append("已填缓存单价，但预估按「没有命中缓存」计算——实际账单通常更低")
     if not whole_book and chapters > 10:
         result.assumptions.append(f"摘要只算前 10 章，整本共 {chapters} 章")
     return result

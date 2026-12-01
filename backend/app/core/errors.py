@@ -28,6 +28,8 @@ class ErrorCode:
     PROVIDER_UNAVAILABLE = "provider_unavailable"
     PROVIDER_AUTH_FAILED = "provider_auth_failed"
     PROVIDER_BAD_RESPONSE = "provider_bad_response"
+    PROVIDER_NOT_FOUND = "provider_not_found"
+    PROVIDER_INVALID = "provider_invalid"
 
     # 文档
     UNSUPPORTED_FORMAT = "unsupported_format"

@@ -117,6 +117,83 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Providers */
+        get: operations["list_providers_api_providers_get"];
+        put?: never;
+        /** Create Provider */
+        post: operations["create_provider_api_providers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/providers/{provider_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Provider */
+        get: operations["get_provider_api_providers__provider_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Provider */
+        delete: operations["delete_provider_api_providers__provider_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Provider */
+        patch: operations["update_provider_api_providers__provider_id__patch"];
+        trace?: never;
+    };
+    "/api/providers/{provider_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Provider
+         * @description 体检：真打一次上游，结果落 last_check_json。返回体里密钥仍是打码值。
+         */
+        post: operations["check_provider_api_providers__provider_id__check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/providers/{provider_id}/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Models
+         * @description 拉模型列表给前端做下拉；`limits_detected=false` 时提示用户手填上限。
+         */
+        get: operations["list_models_api_providers__provider_id__models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/capability": {
         parameters: {
             query?: never;
@@ -273,6 +350,30 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /**
+         * ModelInfoOut
+         * @description `GET /api/providers/{id}/models` 的一行：给前端做下拉选择用。
+         *
+         *     `context_window` / `max_output_tokens` 为 null 表示网关没给，需要用户自己填。
+         */
+        ModelInfoOut: {
+            /** Id */
+            id: string;
+            /** Context Window */
+            context_window?: number | null;
+            /** Max Output Tokens */
+            max_output_tokens?: number | null;
+        };
+        /** ModelListOut */
+        ModelListOut: {
+            /** Models */
+            models?: components["schemas"]["ModelInfoOut"][];
+            /**
+             * Limits Detected
+             * @default false
+             */
+            limits_detected: boolean;
+        };
         /** ParsingInfo */
         ParsingInfo: {
             /** Formats */
@@ -283,9 +384,107 @@ export interface components {
              * Doc State
              * @enum {string}
              */
-            doc_state: "ready" | "missing";
+            doc_state: "ready" | "degraded" | "missing";
             /** Doc Hint */
             doc_hint: string;
+        };
+        /**
+         * ProviderCheck
+         * @description 体检结果。存进 providers.last_check_json，也直接回给前端。
+         */
+        ProviderCheck: {
+            /** Ok */
+            ok: boolean;
+            /** Checked At */
+            checked_at: string;
+            /** Latency Ms */
+            latency_ms?: number | null;
+            /** Models */
+            models?: string[];
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /** Error Code */
+            error_code?: string | null;
+        };
+        /** ProviderIn */
+        ProviderIn: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "llm" | "embed" | "rerank" | "tts" | "image";
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /**
+             * Protocol
+             * @default openai
+             */
+            protocol: string;
+            /** Base Url */
+            base_url: string;
+            /** Api Key */
+            api_key?: string | null;
+            /**
+             * Model
+             * @default
+             */
+            model: string;
+            /** Context Window */
+            context_window?: number | null;
+            /** Max Output Tokens */
+            max_output_tokens?: number | null;
+            /** Pricing */
+            pricing?: {
+                [key: string]: number;
+            };
+            /** Capabilities */
+            capabilities?: {
+                [key: string]: boolean;
+            };
+            /** Is Default */
+            is_default?: boolean | null;
+        };
+        /** ProviderOut */
+        ProviderOut: {
+            /** Id */
+            id: number;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /** Protocol */
+            protocol: string;
+            /** Base Url */
+            base_url: string;
+            /** Model */
+            model: string;
+            /** Api Key Masked */
+            api_key_masked: string;
+            /** Has Api Key */
+            has_api_key: boolean;
+            /** Is Default */
+            is_default: boolean;
+            /** Context Window */
+            context_window?: number | null;
+            /** Max Output Tokens */
+            max_output_tokens?: number | null;
+            /** Pricing */
+            pricing?: {
+                [key: string]: unknown;
+            };
+            /** Capabilities */
+            capabilities?: {
+                [key: string]: unknown;
+            };
+            last_check?: components["schemas"]["ProviderCheck"] | null;
+            /** Created At */
+            created_at: string;
         };
         /** ProviderState */
         ProviderState: {
@@ -293,7 +492,44 @@ export interface components {
              * State
              * @enum {string}
              */
-            state: "ready" | "missing";
+            state: "ready" | "degraded" | "missing";
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+        };
+        /**
+         * ProviderUpdate
+         * @description 全部可选。没传的字段保持原值——尤其是 api_key：
+         *
+         *     传 `null` 或不传 = 不动；传空串 = 清空。前端「不改密钥」时不要提交这个字段。
+         */
+        ProviderUpdate: {
+            /** Name */
+            name?: string | null;
+            /** Protocol */
+            protocol?: string | null;
+            /** Base Url */
+            base_url?: string | null;
+            /** Api Key */
+            api_key?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Context Window */
+            context_window?: number | null;
+            /** Max Output Tokens */
+            max_output_tokens?: number | null;
+            /** Pricing */
+            pricing?: {
+                [key: string]: number;
+            } | null;
+            /** Capabilities */
+            capabilities?: {
+                [key: string]: boolean;
+            } | null;
+            /** Is Default */
+            is_default?: boolean | null;
         };
         /**
          * RangeIn
@@ -708,6 +944,216 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_providers_api_providers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderOut"][];
+                };
+            };
+        };
+    };
+    create_provider_api_providers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_provider_api_providers__provider_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_provider_api_providers__provider_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_provider_api_providers__provider_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_provider_api_providers__provider_id__check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_models_api_providers__provider_id__models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelListOut"];
                 };
             };
             /** @description Validation Error */

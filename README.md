@@ -14,7 +14,7 @@
 | — | 需求冻结、实现方案、开发规范、视觉方向 | ✅ 完成 |
 | M1 | 骨架 + 书架 + 解析切章 + 阅读器 + 能力总览 + Docker | ✅ 完成 |
 | M2 | TTS 播放器 + 句级高亮同步 | ✅ 完成 |
-| M3 | 索引 + 三路召回 + 双层检索 + 双模式问答 | ⬜ |
+| M3 | 索引 + 三路召回 + 双层检索 + 双模式问答 | 🚧 进行中（① 供应商体系已完成） |
 | M4 | 场景切分 + 生图预生成队列 + 插图播放 | ⬜ |
 | M5 | 角色音色（7 槽 + 克隆）+ 成本预估与记账 | ⬜ |
 
@@ -77,6 +77,9 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 
 数据落在 `./data`（数据库、上传原文件、后续的音频与图片）。
 
+无论从仓库根还是从 `backend/` 启动，数据目录都固定在**仓库根**的 `data/`：
+`APP_DATA_DIR` 的相对路径按仓库根解析，不按当前工作目录。
+`data/.secret.key` 是数据库字段加密密钥，首次启动自动生成，**换掉它等于所有已存的供应商密钥作废**（需要重填）。
 ---
 
 ## 目录
@@ -117,7 +120,11 @@ data/         运行时数据（gitignore）
 | FastAPI | Web 框架 | MIT | https://github.com/fastapi/fastapi |
 | uvicorn | ASGI 服务器 | BSD-3-Clause | https://github.com/encode/uvicorn |
 | SQLAlchemy | ORM | MIT | https://github.com/sqlalchemy/sqlalchemy |
+| aiosqlite | SQLite 异步驱动 | MIT | https://github.com/omnilib/aiosqlite |
 | Pydantic | 数据校验 | MIT | https://github.com/pydantic/pydantic |
+| pydantic-settings | 配置加载 | MIT | https://github.com/pydantic/pydantic-settings |
+| httpx | 出站 HTTP 客户端（供应商统一出口） | BSD-3-Clause | https://github.com/encode/httpx |
+| cryptography | Fernet 加密供应商密钥 | Apache-2.0 / BSD-3-Clause | https://github.com/pyca/cryptography |
 | jieba | 中文分词 | MIT | https://github.com/fxsjy/jieba |
 | bm25s | BM25 检索 | MIT | https://github.com/xhluca/bm25s |
 | NumPy | 向量运算 | BSD-3-Clause | https://github.com/numpy/numpy |

@@ -188,6 +188,13 @@ utterances(
 
 ### 3.4 存储与供应商
 
+> **模型能力上限的来源顺序**（2026-12-01 确认）：
+> ① 体检时网关 `/models` 自报了 `context_length / max_output_tokens` → 自动落库；
+> ② 没自报 → 留空，由用户在界面上填（`context_window` / `max_output_tokens` 是接口的一等字段）；
+> ③ 都没填 → 调用时用保守兜底 `DEFAULT_MAX_OUTPUT_TOKENS = 4096`，并在 UI 上提示「上限未知」。
+> 绝不猜具体数字：拍错一个上下文长度会让分块与截断逻辑静默出错。
+> `GET /api/providers/{id}/models` 把可用模型列表（含能识别到的上限）回给前端做下拉。
+
 ```sql
 providers(
   id, kind,                                        -- llm|embed|rerank|tts|image
@@ -323,8 +330,9 @@ BM25 这一路很关键：倒排表本就是全库共享的（一个 token 的 p
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET/POST/PATCH/DELETE | `/api/providers` | 五类供应商 CRUD |
-| POST | `/api/providers/{id}/check` | 体检（延迟、模型列表、能力探测） |
+| GET/POST/PATCH/DELETE | `/api/providers` | 五类供应商 CRUD（密钥加密落库，接口只回打码值） |
+| POST | `/api/providers/{id}/check` | 体检（延迟、模型列表、能力探测），结果存 `last_check_json` |
+| GET | `/api/providers/{id}/models` | 模型列表 + 可识别到的能力上限，供前端下拉选择 |
 | GET | `/api/capability` | **能力总览**：五类各自的可用/降级/未配置 |
 | GET/PUT | `/api/settings` | 记忆窗口、剧透模式默认值、每章图数等 |
 | POST | `/api/cost/estimate` | **动态预估**：传入书的统计 + 当前开关组合，返回分项 / 合计 / 未计入项 / 预计耗时 |

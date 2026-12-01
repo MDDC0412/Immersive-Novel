@@ -8,3 +8,25 @@ import tempfile
 # 必须在导入 app.config 之前设置——settings 在模块导入时就固化了路径
 os.environ["APP_DATA_DIR"] = tempfile.mkdtemp(prefix="novel-test-")
 os.environ["APP_ENV"] = "test"
+
+# 仓库根有开发用的 .env（含真实凭据），这里逐个清空供应商种子，
+# 否则测试会去连真实服务，且「未配置能力」的用例会全部失效。
+# pydantic-settings 里环境变量的优先级高于 .env 文件。
+for _name in (
+    "SEED_LLM_BASE_URL",
+    "SEED_LLM_API_KEY",
+    "SEED_LLM_MODEL",
+    "SEED_EMBED_BASE_URL",
+    "SEED_EMBED_API_KEY",
+    "SEED_EMBED_MODEL",
+    "SEED_RERANK_BASE_URL",
+    "SEED_RERANK_API_KEY",
+    "SEED_RERANK_MODEL",
+    "SEED_TTS_BASE_URL",
+    "SEED_TTS_API_KEY",
+    "SEED_TTS_MODEL",
+    "SEED_IMAGE_BASE_URL",
+    "SEED_IMAGE_API_KEY",
+    "SEED_IMAGE_MODEL",
+):
+    os.environ[_name] = ""

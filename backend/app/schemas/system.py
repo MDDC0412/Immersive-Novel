@@ -6,11 +6,13 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-State = Literal["ready", "missing"]
+# ready = 配好且体检通过；degraded = 配了但最近一次体检没过；missing = 压根没配
+State = Literal["ready", "degraded", "missing"]
 
 
 class ProviderState(BaseModel):
     state: State
+    detail: str = ""
 
 
 class ParsingInfo(BaseModel):

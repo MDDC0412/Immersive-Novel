@@ -14,12 +14,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api import books as books_api
+from app.api import providers as providers_api
 from app.api import speech as speech_api
 from app.api import system as system_api
 from app.config import settings
 from app.core import paths
 from app.core.errors import AppError, ErrorCode
-from app.db.session import dispose_engine, init_db
+from app.db.seed import seed_providers
+from app.db.session import SessionLocal, dispose_engine, init_db
+from app.providers.base import close_client
 from app.workers.cpu import init_pool, shutdown_pool
 
 logger = logging.getLogger("novel")
@@ -36,9 +39,12 @@ async def lifespan(app: FastAPI):
     logger.info("data dir ready: %s", paths.data_dir())
     logger.info("env=%s single-process=yes", settings.app_env)
     await init_db()
+    async with SessionLocal() as session:
+        await seed_providers(session)
     init_pool()
     yield
     shutdown_pool()
+    await close_client()
     await dispose_engine()
     logger.info("shutdown")
 
@@ -62,6 +68,7 @@ app.add_middleware(
 
 app.include_router(books_api.router)
 app.include_router(speech_api.router)
+app.include_router(providers_api.router)
 app.include_router(system_api.router)
 
 

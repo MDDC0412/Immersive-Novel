@@ -4,6 +4,7 @@ import { useRouter } from "vue-router";
 
 import { booksApi, type Book } from "@/api/books";
 import CharacterPanel from "@/components/CharacterPanel.vue";
+import ThemeToggle from "@/components/ThemeToggle.vue";
 
 /** 独立角色卡页：/books/:bookId/cast。场景抽屉里也有入口。 */
 const props = defineProps<{ bookId: number }>();
@@ -30,6 +31,7 @@ onMounted(async () => {
         </p>
       </div>
       <div class="tools">
+        <ThemeToggle />
         <button class="ghost" @click="router.push(`/books/${props.bookId}`)">← 回到阅读</button>
         <button class="ghost" @click="router.push({ name: 'shelf' })">书架</button>
       </div>

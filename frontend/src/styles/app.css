@@ -1726,3 +1726,19 @@ button:disabled {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+
+/* 原生下拉列表跟随白天/黑夜：option 的弹层由浏览器绘制，必须显式给底色与配色方案 */
+select {
+  color-scheme: light;
+}
+[data-skin="play"] select {
+  color-scheme: dark;
+}
+select option {
+  background-color: var(--bg);
+  color: var(--fg);
+}
+[data-skin="play"] select option {
+  background-color: var(--bg-2);
+  color: var(--fg);
+}

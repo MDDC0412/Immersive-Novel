@@ -7,6 +7,7 @@ import { ArrowLeft, Connection, Delete, Edit, Plus } from "@element-plus/icons-v
 import { providersApi, type Provider } from "@/api/providers";
 import CostPanel from "@/components/CostPanel.vue";
 import ProviderForm from "@/components/ProviderForm.vue";
+import ThemeToggle from "@/components/ThemeToggle.vue";
 import { useCapabilityStore } from "@/stores/capability";
 
 /**
@@ -155,10 +156,13 @@ onMounted(() => void refresh());
         <h1>模型供应商</h1>
         <p class="sub">密钥加密存库、接口只回打码值；改完立即生效，不用重启。</p>
       </div>
-      <button class="ghost" @click="router.push({ name: 'shelf' })">
-        <el-icon><ArrowLeft /></el-icon>
-        书架
-      </button>
+      <div class="tools">
+        <ThemeToggle />
+        <button class="ghost" @click="router.push({ name: 'shelf' })">
+          <el-icon><ArrowLeft /></el-icon>
+          书架
+        </button>
+      </div>
     </header>
 
     <p class="pv-summary">

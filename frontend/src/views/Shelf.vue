@@ -7,6 +7,7 @@ import { ChatDotRound, MoreFilled, Setting, UploadFilled } from "@element-plus/i
 import { booksApi, type Book } from "@/api/books";
 import ChatPanel from "@/components/ChatPanel.vue";
 import IndexPanel from "@/components/IndexPanel.vue";
+import ThemeToggle from "@/components/ThemeToggle.vue";
 import { useCapabilityStore } from "@/stores/capability";
 
 const router = useRouter();
@@ -159,6 +160,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="shelf-head-right">
+        <ThemeToggle />
         <button class="ghost icon-btn" @click="chatOpen = true">
           <el-icon><ChatDotRound /></el-icon>
           书灵

@@ -21,6 +21,7 @@ import ChatPanel from "@/components/ChatPanel.vue";
 import SceneBackground from "@/components/SceneBackground.vue";
 import ScenePanel from "@/components/ScenePanel.vue";
 import { useAutoCenter } from "@/composables/useAutoCenter";
+import { useTheme } from "@/composables/useTheme";
 import { usePlayerStore } from "@/stores/player";
 
 const props = defineProps<{ bookId: number }>();
@@ -48,7 +49,7 @@ const imageOnly = ref(localStorage.getItem("novel:image-only") === "1");
 const sceneVeil = ref(Number(localStorage.getItem("novel:scene-veil") ?? "70"));
 /** 真的有一张图当背景时才淡化悬浮 UI（没有图的章节保持原样）。 */
 const sceneVisible = ref(false);
-const skin = ref<"read" | "play">("read");
+const { skin, toggle: toggleSkin } = useTheme();
 const fontSize = ref(19);
 const loading = ref(false);
 
@@ -59,10 +60,6 @@ const canNext = computed(() => (current.value?.idx ?? 0) < totalChapters.value -
 const modeLabel = computed(() =>
   player.mode === "edge" ? "Edge-TTS" : "浏览器朗读",
 );
-
-function applySkin() {
-  document.documentElement.dataset.skin = skin.value;
-}
 
 async function loadChapter(idx: number, options: { reset?: boolean } = {}) {
   loading.value = true;
@@ -178,11 +175,6 @@ function go(delta: number) {
   tocOpen.value = false;
 }
 
-function toggleSkin() {
-  skin.value = skin.value === "read" ? "play" : "read";
-  applySkin();
-}
-
 function bumpFont() {
   fontSize.value = fontSize.value >= 23 ? 17 : fontSize.value + 2;
   document.documentElement.style.setProperty("--fs-body-read", `${fontSize.value}px`);
@@ -251,10 +243,7 @@ function onPlayClick() {
   player.toggle();
 }
 
-watch(skin, applySkin);
-
 onMounted(async () => {
-  applySkin();
   document.documentElement.style.setProperty("--fs-body-read", `${fontSize.value}px`);
   window.addEventListener("keydown", onKey);
   try {
@@ -282,7 +271,6 @@ onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKey);
   window.clearInterval(sceneTimer);
   player.stop();
-  document.documentElement.dataset.skin = "read";
 });
 </script>
 

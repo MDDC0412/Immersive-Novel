@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api import books as books_api
+from app.api import indexing as indexing_api
 from app.api import jobs as jobs_api
 from app.api import providers as providers_api
 from app.api import speech as speech_api
@@ -24,6 +25,7 @@ from app.core.errors import AppError, ErrorCode
 from app.db.seed import seed_providers
 from app.db.session import SessionLocal, dispose_engine, init_db
 from app.providers.base import close_client
+from app.services.indexing import indexer
 from app.workers.cpu import init_pool, shutdown_pool
 from app.workers.queue import JobQueue
 
@@ -46,6 +48,7 @@ async def lifespan(app: FastAPI):
     init_pool()
 
     # 任务队列：单进程内几个 asyncio worker，靠带条件的 UPDATE 抢任务
+    indexer.install()  # 先注册任务类型，再启动 worker
     queue = JobQueue(SessionLocal)
     await queue.start()
     app.state.jobs = queue
@@ -78,6 +81,7 @@ app.include_router(books_api.router)
 app.include_router(speech_api.router)
 app.include_router(providers_api.router)
 app.include_router(jobs_api.router)
+app.include_router(indexing_api.router)
 app.include_router(system_api.router)
 
 

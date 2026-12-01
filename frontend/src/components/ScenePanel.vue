@@ -2,6 +2,15 @@
 import { computed, reactive, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
+import {
+  CopyDocument,
+  Download,
+  EditPen,
+  MagicStick,
+  Refresh,
+  User,
+  View,
+} from "@element-plus/icons-vue";
 
 import { imagesApi, type ImageProvider, type ImageStatus, type SceneOut } from "@/api/images";
 import { charactersApi, type Character } from "@/api/characters";
@@ -276,17 +285,19 @@ void loadCharacters();
         <span class="muted small">
           角色卡：{{ characters.length }} 个角色（外貌 + 固定 seed，选「角色卡」档位时用）
         </span>
-        <button class="ghost-btn" @click="router.push(`/books/${bookId}/cast`)">
-          管理角色卡 →
+        <button class="ghost-btn row-btn" @click="router.push(`/books/${bookId}/cast`)">
+          <el-icon><User /></el-icon>
+          管理角色卡
         </button>
       </div>
       <div class="row-between bg-row">
         <span class="muted small">仅图片背景：打开后才用插图当背景，直到下一个钩子换图</span>
         <button
-          class="ghost-btn"
+          class="ghost-btn row-btn"
           :class="{ on: imageOnly }"
           @click="emit('toggle-image-only')"
         >
+          <el-icon><View /></el-icon>
           {{ imageOnly ? "已开启" : "已关闭" }}
         </button>
       </div>
@@ -308,30 +319,50 @@ void loadCharacters();
 
     <!-- 预生成：额度旋钮 -->
     <section class="card">
-      <div class="row-between"><b>预生成</b><span class="muted small">默认只跑当前章 + 下一章</span></div>
-      <div class="controls">
-        <label>
-          范围
+      <div class="row-between">
+        <b>预生成</b>
+        <span class="muted small">默认只跑当前章 + 下一章</span>
+      </div>
+
+      <div class="field-grid">
+        <label class="field">
+          <span>范围</span>
           <select v-model="form.scope">
             <option value="current_next">当前章 + 下一章</option>
             <option value="range">指定章节</option>
             <option value="all">全书顺序</option>
           </select>
         </label>
-        <template v-if="form.scope === 'range'">
-          <label>从 <input v-model.number="form.from" type="number" min="1" /></label>
-          <label>到 <input v-model.number="form.to" type="number" min="1" /></label>
-        </template>
-        <label>
-          每章至少
-          <input v-model.number="form.min" type="number" min="0" max="4" />
+        <label class="field">
+          <span>章节范围</span>
+          <div class="pair">
+            <input
+              v-model.number="form.from"
+              type="number"
+              min="1"
+              :disabled="form.scope !== 'range'"
+              placeholder="从"
+            />
+            <span class="muted">–</span>
+            <input
+              v-model.number="form.to"
+              type="number"
+              min="1"
+              :disabled="form.scope !== 'range'"
+              placeholder="到"
+            />
+          </div>
         </label>
-        <label>
-          最多
-          <input v-model.number="form.max" type="number" min="0" max="4" />
+        <label class="field">
+          <span>每章张数（最少 / 最多）</span>
+          <div class="pair">
+            <input v-model.number="form.min" type="number" min="0" max="4" />
+            <span class="muted">–</span>
+            <input v-model.number="form.max" type="number" min="0" max="4" />
+          </div>
         </label>
-        <label>
-          画幅
+        <label class="field">
+          <span>画幅</span>
           <select v-model="form.aspect">
             <option value="16:9">16:9 宽屏</option>
             <option value="3:2">3:2 照片</option>
@@ -339,8 +370,8 @@ void loadCharacters();
             <option value="2:3">2:3 竖幅</option>
           </select>
         </label>
-        <label>
-          档位
+        <label class="field span-2">
+          <span>档位</span>
           <select v-model="form.tier">
             <option value="auto">自动（按能力取最高）</option>
             <option value="ambient">氛围插画</option>
@@ -348,21 +379,30 @@ void loadCharacters();
             <option value="reference" :disabled="!referenceAvailable">参考图锁定（需服务支持）</option>
           </select>
         </label>
-        <label class="check">
-          <input v-model="form.upscale" type="checkbox" />
-          生成后超分（4K）
+        <label class="field span-2">
+          <span>其它</span>
+          <span class="check-line">
+            <input v-model="form.upscale" type="checkbox" />
+            生成后超分（4K）
+          </span>
         </label>
       </div>
+
       <p class="muted small">{{ tierHint }}</p>
       <p v-if="maxWarning" class="warn-text small">
         每章超过 3 张会明显吃 API 额度，确认前先只跑一章看看效果。
       </p>
       <p v-if="form.max === 0" class="muted small">上限为 0 = 关闭生图，只保留场景卡。</p>
-      <div class="row-between">
+
+      <div class="actions-row">
         <button class="primary" :disabled="busy || providerMissing" @click="runPrefetch">
+          <el-icon><MagicStick /></el-icon>
           {{ busy ? "排队中…" : "开始生成" }}
         </button>
-        <button class="ghost-btn" @click="exportZip">导出本书插图</button>
+        <button class="ghost-btn" @click="exportZip">
+          <el-icon><Download /></el-icon>
+          导出插图
+        </button>
       </div>
     </section>
 
@@ -412,13 +452,16 @@ void loadCharacters();
         </div>
 
         <div class="actions">
-          <button class="ghost-btn" @click="openEdit(scene)">提示词</button>
-          <button class="ghost-btn" @click="copyPrompt(scene)">复制</button>
-          <button
-            class="ghost-btn"
-            :disabled="providerMissing"
-            @click="regenerate(scene)"
-          >
+          <button class="ghost-btn" @click="openEdit(scene)">
+            <el-icon><EditPen /></el-icon>
+            提示词
+          </button>
+          <button class="ghost-btn" @click="copyPrompt(scene)">
+            <el-icon><CopyDocument /></el-icon>
+            复制
+          </button>
+          <button class="ghost-btn" :disabled="providerMissing" @click="regenerate(scene)">
+            <el-icon><Refresh /></el-icon>
             重新生成
           </button>
         </div>
@@ -506,30 +549,67 @@ void loadCharacters();
   background: var(--accent);
   transition: width var(--dur-mid) var(--ease-out);
 }
-.controls {
+/* 预生成：两列字段，标签在上、控件在下，别挤成一行 */
+.field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-3) var(--sp-4);
+  margin: var(--sp-3) 0 var(--sp-2);
+}
+.field {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-3);
-  margin-bottom: var(--sp-2);
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
   font-size: 12px;
-  color: var(--fg-2);
+  color: var(--fg-3);
 }
-.controls label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.controls select,
-.controls input {
+.field select,
+.field input {
+  width: 100%;
   border: 1px solid var(--hair);
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--fg);
-  padding: 4px 6px;
+  padding: 6px 8px;
   font-size: 12px;
+  font-family: var(--font-ui);
 }
-.controls input[type="number"] {
-  width: 52px;
+.field .pair {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.field .pair input {
+  min-width: 0;
+}
+.field .pair .muted {
+  flex: none;
+}
+.field .check-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0;
+  color: var(--fg-2);
+}
+.field .check-line input {
+  width: auto;
+}
+.span-2 {
+  grid-column: span 2;
+}
+.actions-row {
+  display: flex;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+.actions-row .primary {
+  flex: 1;
+  padding: 8px;
+}
+.actions-row .ghost-btn {
+  padding: 8px 12px;
 }
 .cards {
   display: grid;
@@ -621,6 +701,18 @@ void loadCharacters();
   border-radius: var(--radius-sm);
   cursor: pointer;
   font-family: var(--font-ui);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.ghost-btn .el-icon,
+.primary .el-icon {
+  font-size: 13px;
+}
+.row-btn {
+  min-width: 104px;
+  flex: none;
 }
 .ghost-btn:hover {
   border-color: var(--accent-2);

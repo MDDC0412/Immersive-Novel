@@ -268,9 +268,7 @@ onBeforeUnmount(endHold);
             >
               删除图
             </button>
-            <p class="muted tiny">
-              只有选「参考图锁定」且服务支持改图时才会用上；本地 MOSS 不支持。
-            </p>
+            <p class="muted tiny">只有选「参考图锁定」档位、且图像服务支持改图时才会参与生成。</p>
           </div>
         </div>
 

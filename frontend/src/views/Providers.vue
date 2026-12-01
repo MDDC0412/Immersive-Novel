@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
+import { ArrowLeft, Connection, Delete, Edit, Plus } from "@element-plus/icons-vue";
 
 import { providersApi, type Provider } from "@/api/providers";
 import CostPanel from "@/components/CostPanel.vue";
@@ -41,6 +42,12 @@ const groups = computed(() =>
     items: providers.value.filter((item) => item.kind === kind.key),
     state: capability.snapshot?.providers?.[kind.key],
   })),
+);
+
+/** 首页那个「模型配置」按钮进来，先让人一眼看到「已配几类、还缺什么」。 */
+const configuredCount = computed(() => groups.value.filter((group) => group.items.length).length);
+const missingKinds = computed(() =>
+  groups.value.filter((group) => !group.items.length).map((group) => group.label),
 );
 
 const PRICE_LABEL: Record<string, string> = {
@@ -148,17 +155,35 @@ onMounted(() => void refresh());
         <h1>模型供应商</h1>
         <p class="sub">密钥加密存库、接口只回打码值；改完立即生效，不用重启。</p>
       </div>
-      <button class="ghost" @click="router.push({ name: 'shelf' })">← 书架</button>
+      <button class="ghost" @click="router.push({ name: 'shelf' })">
+        <el-icon><ArrowLeft /></el-icon>
+        书架
+      </button>
     </header>
 
+    <p class="pv-summary">
+      已配置 <b>{{ configuredCount }} / {{ groups.length }}</b> 类
+      <template v-if="missingKinds.length">
+        · 还缺：{{ missingKinds.join("、") }}
+      </template>
+    </p>
+
     <div v-loading="loading" class="pv-groups">
-      <section v-for="group in groups" :key="group.key" class="pv-group">
+      <section
+        v-for="group in groups"
+        :key="group.key"
+        class="pv-group"
+        :class="{ empty: !group.items.length }"
+      >
         <div class="pv-group-head">
           <h2>
             {{ group.label }}
             <span class="pv-state" :class="group.state?.state">{{ group.state?.state ?? "missing" }}</span>
           </h2>
-          <button class="ghost" @click="create(group.key)">＋ 新增</button>
+          <button class="ghost" @click="create(group.key)">
+            <el-icon><Plus /></el-icon>
+            新增
+          </button>
         </div>
         <p class="pv-hint">{{ group.hint }}</p>
 
@@ -181,11 +206,18 @@ onMounted(() => void refresh());
           </p>
           <div class="pv-card-actions">
             <button class="ghost" :disabled="checking === item.id" @click="check(item)">
+              <el-icon><Connection /></el-icon>
               {{ checking === item.id ? "体检中…" : "体检" }}
             </button>
-            <button class="ghost" @click="edit(item)">编辑</button>
+            <button class="ghost" @click="edit(item)">
+              <el-icon><Edit /></el-icon>
+              编辑
+            </button>
             <button v-if="!item.is_default" class="ghost" @click="makeDefault(item)">设为默认</button>
-            <button class="ghost danger" @click="remove(item)">删除</button>
+            <button class="ghost danger" @click="remove(item)">
+              <el-icon><Delete /></el-icon>
+              删除
+            </button>
           </div>
         </article>
 

@@ -309,6 +309,14 @@ button:disabled {
   border-radius: var(--radius-sm);
   cursor: pointer;
   font-family: var(--font-ui);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ghost .el-icon,
+.ghost svg {
+  font-size: 14px;
+  vertical-align: -2px;
 }
 .ghost:hover {
   border-color: var(--hair);
@@ -1696,4 +1704,25 @@ button:disabled {
 .import-dialog .ghost:hover {
   border-color: var(--accent-2);
   color: var(--fg);
+}
+
+/* 供应商页：配置总览 */
+.pv-summary {
+  margin: 0 0 var(--sp-4);
+  color: var(--fg-3);
+  font-size: 13px;
+}
+.pv-summary b {
+  color: var(--accent-2);
+  font-weight: 500;
+}
+.pv-group.empty {
+  opacity: 0.82;
+}
+
+/* 目录：自成一个滚动容器，滚到底再懒加载下一批（不截断列表） */
+.toc {
+  max-height: calc(100dvh - 190px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }

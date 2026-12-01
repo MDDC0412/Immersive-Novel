@@ -2,6 +2,15 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
+import {
+  ArrowLeft,
+  ChatDotRound,
+  Collection,
+  Moon,
+  Picture,
+  Sunny,
+  View,
+} from "@element-plus/icons-vue";
 
 import { booksApi, type Book, type ChapterDetail, type ChapterSummary } from "@/api/books";
 import type { Citation } from "@/api/chat";
@@ -289,23 +298,40 @@ onBeforeUnmount(() => {
     />
 
     <header class="reader-head">
-      <button class="ghost" @click="router.push({ name: 'shelf' })">← 书架</button>
+      <button class="ghost" @click="router.push({ name: 'shelf' })">
+        <el-icon><ArrowLeft /></el-icon>
+        书架
+      </button>
       <div class="title">
         <b>{{ book?.title ?? "…" }}</b>
         <span v-if="chapterTitle && chapterTitle !== book?.title">· {{ chapterTitle }}</span>
       </div>
       <div class="tools">
         <ChapterNav compact :can-prev="canPrev" :can-next="canNext" @prev="go(-1)" @next="go(1)" />
-        <button class="ghost" @click="tocOpen = true">目录</button>
-        <button class="ghost" @click="scenesOpen = true">场景</button>
+        <button class="ghost" @click="tocOpen = true">
+          <el-icon><Collection /></el-icon>
+          目录
+        </button>
+        <button class="ghost" @click="scenesOpen = true">
+          <el-icon><Picture /></el-icon>
+          场景
+        </button>
         <button class="ghost" :class="{ on: imageOnly }" @click="toggleImageOnly">
+          <el-icon><View /></el-icon>
           仅图片背景
         </button>
-        <button class="ghost" @click="chatOpen = true">书灵</button>
+        <button class="ghost" @click="chatOpen = true">
+          <el-icon><ChatDotRound /></el-icon>
+          书灵
+        </button>
         <button class="ghost" @click="bumpFont">
           A{{ fontSize > 19 ? "＋" : "" }}
         </button>
         <button class="ghost" :class="{ on: skin === 'play' }" @click="toggleSkin">
+          <el-icon>
+            <Sunny v-if="skin === 'play'" />
+            <Moon v-else />
+          </el-icon>
           {{ skin === "read" ? "黑夜" : "白天" }}
         </button>
       </div>

@@ -11,6 +11,7 @@
     "gen:types": "openapi-typescript http://127.0.0.1:8000/api/openapi.json -o src/api/openapi.ts"
   },
   "dependencies": {
+    "@element-plus/icons-vue": "^2.3.2",
     "element-plus": "^2.9.1",
     "pinia": "^2.3.0",
     "vue": "^3.5.13",

@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
+import { ChatDotRound, MoreFilled, Setting, UploadFilled } from "@element-plus/icons-vue";
 
 import { booksApi, type Book } from "@/api/books";
 import ChatPanel from "@/components/ChatPanel.vue";
@@ -158,24 +159,25 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="shelf-head-right">
-        <button class="ghost" @click="chatOpen = true">书灵</button>
-        <div class="caps" @click="router.push({ name: 'providers' })" title="点此配置模型供应商">
-          <span
-            v-for="(state, name) in capability.snapshot?.providers ?? {}"
-            :key="name"
-            class="cap"
-            :class="state.state"
-          >
-            {{ name }}<b>{{ state.state === "ready" ? "已配置" : "未配置" }}</b>
-          </span>
-        </div>
+        <button class="ghost icon-btn" @click="chatOpen = true">
+          <el-icon><ChatDotRound /></el-icon>
+          书灵
+        </button>
+        <button
+          class="ghost icon-btn"
+          title="模型供应商：已配置 / 未配置一览"
+          @click="router.push({ name: 'providers' })"
+        >
+          <el-icon><Setting /></el-icon>
+          模型配置
+        </button>
       </div>
     </header>
 
     <section class="uploader" :class="{ busy: uploading }">
       <input ref="fileInput" type="file" hidden accept=".txt,.md,.docx,.epub" @change="onPick" />
       <button class="drop" :disabled="uploading" @click="fileInput?.click()">
-        <span class="plus">＋</span>
+        <el-icon class="plus"><UploadFilled /></el-icon>
         <span class="t">{{ uploading ? "正在解析并切章…" : "上传一本小说" }}</span>
         <span class="s">{{ formatsLabel }}　上限 50 MB</span>
       </button>
@@ -206,7 +208,7 @@ onBeforeUnmount(() => {
             @click.stop="openMenu(book, $event)"
             @keydown.enter.stop.prevent="openMenu(book, $event)"
           >
-            ⋯
+            <el-icon><MoreFilled /></el-icon>
           </button>
         </div>
         <h2>{{ book.title }}</h2>

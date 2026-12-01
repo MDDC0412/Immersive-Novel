@@ -68,15 +68,6 @@ const saving = ref(false);
  */
 const caps = ref({ image_edit: false, reference_lock: false });
 
-const MOSS_PRESET = { base_url: "http://127.0.0.1:8188/v1", hint: "本地 MOSS-Image 预设" };
-
-function applyMossPreset() {
-  form.value.base_url = MOSS_PRESET.base_url;
-  form.value.protocol = "openai";
-  if (!form.value.name) form.value.name = "MOSS-Image（本地）";
-  ElMessage.info("已填入本地 MOSS 地址：先部署并启动 MOSS，再点「体检」验证连通");
-}
-
 /** 当前能力的计价字段，以及用户填的值（空 = 未定价）。 */
 const priceFields = computed(() => PRICE_FIELDS[props.kind] ?? []);
 const priceValues = ref<Record<string, number | undefined>>({});
@@ -228,13 +219,6 @@ async function save() {
         base_url
         <input v-model="form.base_url" placeholder="https://网关/v1" />
       </label>
-
-      <div v-if="kind === 'image'" class="pv-models">
-        <button type="button" class="ghost" @click="applyMossPreset">{{ MOSS_PRESET.hint }}</button>
-        <span class="pv-inline-hint">
-          MOSS 不随项目分发（AGENTS.md §2.4），需要你自行部署；地址不通时插图降级成场景卡。
-        </span>
-      </div>
 
       <label>
         模型

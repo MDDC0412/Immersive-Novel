@@ -19,7 +19,7 @@ export const imagesApi = {
   status: (bookId: number) => getJson<ImageStatus>(`/api/books/${bookId}/images/status`),
   prefetch: (bookId: number, body: PrefetchRequest) =>
     postJson<PrefetchResult>(`/api/books/${bookId}/images/prefetch`, body),
-  regenerate: (sceneId: number, body: RegenerateRequest = { aspect_ratio: "16:9", upscale: true }) =>
+  regenerate: (sceneId: number, body: RegenerateRequest = { aspect_ratio: "16:9", upscale: true, tier: "auto" }) =>
     postJson<{ job_id: number; status: string; priority: number }>(
       `/api/scenes/${sceneId}/image`,
       body,

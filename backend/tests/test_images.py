@@ -307,6 +307,46 @@ async def test_export_zip_contains_manifest(client: TestClient):
             assert manifest["images"][0]["chapter_idx"] == 0
 
 
+def test_tier_selection_is_bounded_by_capabilities():
+    """用户能选档位，但选不到的不许硬上：参考图锁定要 image_edit + reference_lock。"""
+    from app.db.models import Provider as ProviderRow
+
+    full = ProviderRow(
+        capabilities_json=json.dumps(
+            {"text_to_image": True, "image_edit": True, "reference_lock": True}
+        )
+    )
+    assert image_service.resolve_tier(full) == "reference"
+    assert image_service.resolve_tier(full, "ambient") == "ambient"
+    assert image_service.resolve_tier(full, "character") == "character"
+    assert image_service.resolve_tier(full, "reference") == "reference"
+
+    weak = ProviderRow(capabilities_json=json.dumps({"text_to_image": True}))
+    assert image_service.resolve_tier(weak) == "ambient"
+    assert image_service.resolve_tier(weak, "character") == "character"
+    assert image_service.resolve_tier(weak, "reference") == "ambient"  # 退回能用的最高档
+    assert image_service.resolve_tier(None) == "ambient"
+
+
+async def test_prefetch_carries_tier_in_job_payload(client: TestClient):
+    """档位和画幅/超分一样写进任务 payload，worker 执行时才知道用哪一档。"""
+    await init_db()
+    image_service.install()
+    async with SessionLocal() as session:
+        await _clear_image_provider(session)
+        book_id, chapter_ids = _make_book(client, "档位书")
+        await _add_summary(book_id, chapter_ids[0], SCENES)
+        queue = JobQueue(SessionLocal, concurrency=1)
+        jobs, _ = await image_service.prefetch_chapters(
+            session, queue, book_id, [0], per_chapter_max=1, tier="character"
+        )
+
+    assert len(jobs) == 1
+    payload = json.loads(jobs[0].payload_json)
+    assert payload["tier"] == "character"
+    assert payload["aspect_ratio"] == "16:9"
+
+
 def test_image_job_limits_are_one():
     # 本地 GPU 任务必须串行（需求 §3.9）：这条是硬约束，不是调优参数
     assert DEFAULT_KIND_LIMITS["image"] == 1

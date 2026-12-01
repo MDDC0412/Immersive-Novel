@@ -104,21 +104,39 @@ def caps(provider: Provider) -> dict[str, bool]:
     return {str(k): bool(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
 
 
-def resolve_tier(provider: Provider | None) -> str:
-    """按能力取**能用的最高档**；没配置就是 ambient（只出场景卡）。
+TIERS: tuple[str, ...] = ("auto", "ambient", "character", "reference")
+_TIER_ORDER = {"ambient": 0, "character": 1, "reference": 2}
 
-    需求 §3.9 与用户 2026-12-01 的要求一致：模型支持改图就用最好的效果，
-    不支持就降级；`reference_lock` 探不出来，只认用户显式勾选。
-    """
+
+def best_tier(provider: Provider | None) -> str:
+    """按能力能到的最高档。`reference_lock` 只认用户勾选。"""
     if provider is None:
         return "ambient"
     flags = caps(provider)
     if flags.get("image_edit") and flags.get("reference_lock"):
         return "reference"
     if flags.get("image_edit"):
-        # 能改图但没被显式允许锁参考图：用角色卡档，别擅自锁人脸
         return "character"
     return "ambient"
+
+
+def resolve_tier(provider: Provider | None, requested: str = "auto") -> str:
+    """用户选了档位就用选的（不允许超过能力上限），否则取最高档。
+
+    需求 §3.9 + 用户 2026-12-01：模型支持就默认用最好的，但用户能选；
+    选了做不到的（参考图锁定需要 image_edit + reference_lock）就退回能用的最高档，
+    不报错——降级优先。
+    """
+    if provider is None:
+        return "ambient"
+    best = best_tier(provider)
+    if requested not in _TIER_ORDER:
+        return best
+    if requested == "reference":
+        flags = caps(provider)
+        if not (flags.get("image_edit") and flags.get("reference_lock")):
+            return best
+    return requested
 
 
 async def current_provider(session: AsyncSession) -> ProviderState:
@@ -234,9 +252,11 @@ async def generate_for_scene(
     *,
     aspect_ratio: str = "16:9",
     upscale: bool = False,
+    tier: str = "auto",
 ) -> ImageAsset:
     """生成（或重新生成）一个场景的图。失败时把场景标成 failed 并写清原因。
 
+    `tier` 是用户选的档位（auto/ambient/character/reference）；选不到就退回能用的最高档。
     `aspect_ratio` 决定画幅；`upscale=True` 时若有 `-up` 变体就切过去（4K），
     服务没声明支持就退回普通尺寸，不报错（降级优先）。
     """
@@ -260,7 +280,7 @@ async def generate_for_scene(
     scene.attempts += 1
     await session.commit()
 
-    tier = state.tier
+    tier = resolve_tier(state.provider, tier)
     text = prompt_builder.build(scene.prompt, tier=tier, style=scene.style)
     reference: bytes | None = None
     if tier == "reference":
@@ -359,6 +379,7 @@ async def prefetch_chapters(
     force: bool = False,
     aspect_ratio: str = "16:9",
     upscale: bool = False,
+    tier: str = "auto",
 ) -> tuple[list[TaskJob], int]:
     """给指定章预生成插图。返回 (任务列表, 跳过/空跑的章节数)。
 
@@ -376,7 +397,8 @@ async def prefetch_chapters(
     max_count = max(0, min(MAX_PER_CHAPTER, per_chapter_max))
     min_count = max(0, min(max_count, per_chapter_min))
     payload_json = json.dumps(
-        {"aspect_ratio": aspect_ratio, "upscale": bool(upscale)}, ensure_ascii=False
+        {"aspect_ratio": aspect_ratio, "upscale": bool(upscale), "tier": tier},
+        ensure_ascii=False,
     )
 
     jobs: list[TaskJob] = []
@@ -427,6 +449,7 @@ async def regenerate_scene(
     *,
     aspect_ratio: str = "16:9",
     upscale: bool = False,
+    tier: str = "auto",
 ) -> TaskJob:
     """单场景重画：清掉失败标记后按「当前章」优先级入队。"""
     scene = await session.get(Scene, scene_id)
@@ -444,7 +467,8 @@ async def regenerate_scene(
         ref_id=scene.id,
         priority=_priority_for(chapter.idx if chapter else 0, current_idx),
         payload_json=json.dumps(
-            {"aspect_ratio": aspect_ratio, "upscale": bool(upscale)}, ensure_ascii=False
+            {"aspect_ratio": aspect_ratio, "upscale": bool(upscale), "tier": tier},
+            ensure_ascii=False,
         ),
         force=True,
     )
@@ -524,6 +548,7 @@ async def handle_image(session: AsyncSession, job: TaskJob) -> None:
         scene_id,
         aspect_ratio=str(options.get("aspect_ratio") or "16:9"),
         upscale=bool(options.get("upscale")),
+        tier=str(options.get("tier") or "auto"),
     )
 
 

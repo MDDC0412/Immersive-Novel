@@ -15,6 +15,9 @@ PrefetchScope = Literal["current_next", "range", "all"]
 # 画幅：MOSS 基础图长边 960；带 -up 的模型按目标尺寸生成再超分到 4K
 AspectRatio = Literal["16:9", "3:2", "1:1", "2:3"]
 
+# 一致性档位：auto = 按能力取最高；其余为用户显式选择（做不到会自动退回）
+ImageTier = Literal["auto", "ambient", "character", "reference"]
+
 
 class SceneOut(BaseModel):
     id: int
@@ -79,15 +82,18 @@ class PrefetchRequest(BaseModel):
     # 画幅与超分：写进任务 payload，worker 执行时读取
     aspect_ratio: AspectRatio = "16:9"
     upscale: bool = True
+    # 用户选的生成档位；auto = 按能力取最高
+    tier: ImageTier = "auto"
     # 已 ready 的场景要不要重画（默认不重画，省钱）
     force: bool = False
 
 
 class RegenerateRequest(BaseModel):
-    """单场景重画时的画幅 / 超分选项（不传就用默认）。"""
+    """单场景重画时的画幅 / 超分 / 档位（不传就用默认）。"""
 
     aspect_ratio: AspectRatio = "16:9"
     upscale: bool = True
+    tier: ImageTier = "auto"
 
 
 class PrefetchResult(BaseModel):

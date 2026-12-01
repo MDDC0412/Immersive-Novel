@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 
@@ -46,6 +46,7 @@ const TIER_LABEL: Record<string, string> = {
   reference: "参考图锁定（强一致）",
 };
 
+const TIER_KEY = `novel:tier:${props.bookId}`;
 const form = reactive({
   scope: "current_next" as "current_next" | "range" | "all",
   min: 0,
@@ -54,10 +55,34 @@ const form = reactive({
   to: 1,
   aspect: "16:9" as "16:9" | "3:2" | "1:1" | "2:3",
   upscale: true,
+  tier: (localStorage.getItem(TIER_KEY) ?? "auto") as
+    | "auto"
+    | "ambient"
+    | "character"
+    | "reference",
 });
 const busy = ref(false);
 const editingId = ref<number | null>(null);
 const draft = reactive({ beat: "", prompt: "" });
+
+/** 参考图锁定要服务同时支持改图与锁参考图；做不到就禁用，别让用户选了再降级。 */
+const referenceAvailable = computed(
+  () => Boolean(props.provider?.capabilities?.image_edit && props.provider?.capabilities?.reference_lock),
+);
+const tierHint = computed(() => {
+  if (form.tier === "auto") {
+    return `自动：按当前能力取最高（现在是「${TIER_LABEL[props.provider?.tier ?? "ambient"]}」）`;
+  }
+  if (form.tier === "reference" && !referenceAvailable.value) {
+    return "参考图锁定需要服务支持「改图 + 锁参考图」，当前不满足，会退回到能用的最高档。";
+  }
+  return "只影响之后生成的图，已经画好的不会变。";
+});
+
+watch(
+  () => form.tier,
+  (value) => localStorage.setItem(TIER_KEY, value),
+);
 
 const readyCount = computed(() => props.status?.ready ?? 0);
 const totalCount = computed(() => props.status?.total ?? 0);
@@ -103,6 +128,7 @@ async function regenerate(scene: SceneOut) {
     await imagesApi.regenerate(scene.id, {
       aspect_ratio: form.aspect,
       upscale: form.upscale,
+      tier: form.tier,
     });
     ElMessage.success("已排队，画完会自动出现");
     emit("refresh");
@@ -126,6 +152,7 @@ async function runPrefetch() {
       per_chapter_max: form.max,
       aspect_ratio: form.aspect,
       upscale: form.upscale,
+      tier: form.tier,
       force: false,
     });
     if (result.enqueued > 0) {
@@ -169,7 +196,9 @@ async function exportZip() {
     <section class="card banner" :class="provider?.state ?? 'missing'">
       <div class="banner-main">
         <b>{{ providerMissing ? "未配置图像模型" : provider?.label }}</b>
-        <span v-if="provider?.tier" class="tier">当前档位：{{ TIER_LABEL[provider.tier] }}</span>
+        <span v-if="provider?.tier" class="tier">
+          能力默认档位：{{ TIER_LABEL[provider.tier] }}
+        </span>
         <p v-if="providerMissing">
           插图会降级成「场景卡 + 可复制的提示词」，阅读不受影响。
         </p>
@@ -249,11 +278,21 @@ async function exportZip() {
             <option value="2:3">2:3 竖幅</option>
           </select>
         </label>
+        <label>
+          档位
+          <select v-model="form.tier">
+            <option value="auto">自动（按能力取最高）</option>
+            <option value="ambient">氛围插画</option>
+            <option value="character">角色卡 + 固定 seed</option>
+            <option value="reference" :disabled="!referenceAvailable">参考图锁定（需服务支持）</option>
+          </select>
+        </label>
         <label class="check">
           <input v-model="form.upscale" type="checkbox" />
           生成后超分（4K）
         </label>
       </div>
+      <p class="muted small">{{ tierHint }}</p>
       <p v-if="maxWarning" class="warn-text small">
         每章超过 3 张会明显吃 API 额度，确认前先只跑一章看看效果。
       </p>

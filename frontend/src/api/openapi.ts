@@ -1289,6 +1289,12 @@ export interface components {
              */
             upscale: boolean;
             /**
+             * Tier
+             * @default auto
+             * @enum {string}
+             */
+            tier: "auto" | "ambient" | "character" | "reference";
+            /**
              * Force
              * @default false
              */
@@ -1542,7 +1548,7 @@ export interface components {
         };
         /**
          * RegenerateRequest
-         * @description 单场景重画时的画幅 / 超分选项（不传就用默认）。
+         * @description 单场景重画时的画幅 / 超分 / 档位（不传就用默认）。
          */
         RegenerateRequest: {
             /**
@@ -1556,6 +1562,12 @@ export interface components {
              * @default true
              */
             upscale: boolean;
+            /**
+             * Tier
+             * @default auto
+             * @enum {string}
+             */
+            tier: "auto" | "ambient" | "character" | "reference";
         };
         /** SceneListOut */
         SceneListOut: {

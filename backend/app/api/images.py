@@ -134,6 +134,7 @@ async def regenerate(
         scene_id,
         aspect_ratio=options.aspect_ratio,
         upscale=options.upscale,
+        tier=options.tier,
     )
     return {"job_id": job.id, "status": job.status, "priority": job.priority}
 
@@ -217,6 +218,7 @@ async def prefetch(
         force=payload.force,
         aspect_ratio=payload.aspect_ratio,
         upscale=payload.upscale,
+        tier=payload.tier,
     )
     by_priority = Counter(str(job.priority) for job in jobs)
     detail = ""

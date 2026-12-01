@@ -77,6 +77,7 @@ async def test_cast_columns_exist():
     """M4 角色卡：entities 多了外貌/seed，scenes 多了「手动锁定」标记。"""
     await init_db()
     assert {"appearance", "image_seed"} <= _columns("entities")
+    assert {"kind", "in_library", "locked", "reference_path"} <= _columns("entities")
     assert "cast_locked" in _columns("scenes")
 
 

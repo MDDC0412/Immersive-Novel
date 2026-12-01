@@ -338,6 +338,12 @@ class Entity(Base):
     description: Mapped[str] = mapped_column(Text, default="")
     appearance: Mapped[str] = mapped_column(Text, default="")
     image_seed: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # 人物/地点/组织/作品/其他；新索引由模型标注，存量用启发式补
+    kind: Mapped[str] = mapped_column(String(12), default="")
+    # 角色库：只有导入的角色才参与「角色卡」与自动出场；locked 时禁止改/删
+    in_library: Mapped[bool] = mapped_column(Boolean, default=False)
+    locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    reference_path: Mapped[str] = mapped_column(String(300), default="")
     first_chapter_id: Mapped[int | None] = mapped_column(
         ForeignKey("chapters.id", ondelete="SET NULL"), nullable=True
     )

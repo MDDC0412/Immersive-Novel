@@ -23,6 +23,7 @@ from app.core.errors import AppError, ErrorCode
 from app.db.models import (
     Book,
     Chapter,
+    Entity,
     ImageAsset,
     Provider,
     ReadingProgress,
@@ -199,11 +200,17 @@ async def _save(scene: Scene, chapter: Chapter, result: ImageResult) -> Path:
 # --------------------------------------------------------------------------- #
 # 单场景生成（worker 调用）
 # --------------------------------------------------------------------------- #
-async def _load_reference(session: AsyncSession, scene: Scene) -> bytes | None:
-    """参考图锁定：用这本书最近一张已就绪的图当参考。
+async def _load_reference(
+    session: AsyncSession, scene: Scene, members: list[cast_service.CastMember] | None = None
+) -> bytes | None:
+    """参考图锁定：优先用本幕角色的角色卡参考图，其次用书里最近一张已就绪的图。"""
+    for member in members or []:
+        entity = await session.get(Entity, member.id)
+        if entity is not None and entity.reference_path:
+            data = cast_service.reference_bytes(entity)
+            if data:
+                return data
 
-    没有就返回 None，由调用方降级到角色卡/氛围档——绝不因为缺参考图而失败。
-    """
     row = await session.scalar(
         select(ImageAsset)
         .where(
@@ -290,7 +297,7 @@ async def generate_for_scene(
     text = prompt_builder.build(scene.prompt, tier=tier, style=scene.style, cast=people)
     reference: bytes | None = None
     if tier == "reference":
-        reference = await _load_reference(session, scene)
+        reference = await _load_reference(session, scene, members)
         if reference is None:
             # 支持参考图锁定但眼下没有可参考的图 → 降级到角色卡，不失败
             tier = "character"

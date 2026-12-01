@@ -362,6 +362,7 @@ async def _merge_entities(
             book_id=book_id,
             canonical_name=name,
             description=item.get("description", "")[:500],
+            kind=str(item.get("kind") or ""),
             first_chapter_id=chapter_id,
             source="llm",
         )

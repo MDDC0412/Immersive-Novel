@@ -479,11 +479,51 @@ export interface paths {
         };
         /**
          * List Characters
-         * @description 这本书的角色卡（来自索引期抽取的 entities）。
+         * @description 角色库（导入前是空列表）。
          */
         get: operations["list_characters_api_books__book_id__characters_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{book_id}/characters/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Candidates
+         * @description 可导入的候选：只列还没入库、且看起来像人的实体（由模型标注或启发式判断）。
+         */
+        get: operations["list_candidates_api_books__book_id__characters_candidates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{book_id}/characters/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Characters
+         * @description 把候选导入角色库；已入库的不会被重复处理。
+         */
+        post: operations["import_characters_api_books__book_id__characters_import_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -500,14 +540,40 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete Character
+         * @description 移出角色库（不删实体，之后还能重新导入）；锁定的角色拒绝删除。
+         */
+        delete: operations["delete_character_api_characters__entity_id__delete"];
         options?: never;
         head?: never;
         /**
          * Update Character
-         * @description 改角色卡：外貌描述与固定 seed。seed 传 null = 回到按名字派生。
+         * @description 改角色卡。锁定后只能解锁（长按 5 秒由前端控制），不能改内容。
          */
         patch: operations["update_character_api_characters__entity_id__patch"];
+        trace?: never;
+    };
+    "/api/characters/{entity_id}/reference": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Reference */
+        get: operations["get_reference_api_characters__entity_id__reference_get"];
+        put?: never;
+        /**
+         * Upload Reference
+         * @description 上传角色参考图（PNG/JPEG/WebP，≤8 MB）。锁定后不能改。
+         */
+        post: operations["upload_reference_api_characters__entity_id__reference_post"];
+        /** Delete Reference */
+        delete: operations["delete_reference_api_characters__entity_id__reference_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/scenes/{scene_id}/cast": {
@@ -740,6 +806,11 @@ export interface components {
              */
             file: string;
         };
+        /** Body_upload_reference_api_characters__entity_id__reference_post */
+        Body_upload_reference_api_characters__entity_id__reference_post: {
+            /** File */
+            file: string;
+        };
         /** BookOut */
         BookOut: {
             /** Id */
@@ -858,7 +929,7 @@ export interface components {
         };
         /**
          * CharacterOut
-         * @description 一条角色卡。`appearance` 用英文写，选「角色卡」档位时拼进提示词。
+         * @description 一条角色卡（只包含已导入角色库的实体）。
          */
         CharacterOut: {
             /** Id */
@@ -873,6 +944,11 @@ export interface components {
              */
             description: string;
             /**
+             * Kind
+             * @default
+             */
+            kind: string;
+            /**
              * Appearance
              * @default
              */
@@ -884,6 +960,13 @@ export interface components {
              * @default false
              */
             seed_locked: boolean;
+            /**
+             * Locked
+             * @default false
+             */
+            locked: boolean;
+            /** Reference Url */
+            reference_url?: string | null;
         };
         /** CharacterUpdate */
         CharacterUpdate: {
@@ -891,6 +974,8 @@ export interface components {
             appearance?: string | null;
             /** Seed */
             seed?: number | null;
+            /** Locked */
+            locked?: boolean | null;
         };
         /** ChatIn */
         ChatIn: {
@@ -1144,6 +1229,14 @@ export interface components {
              */
             failed: number;
             provider?: components["schemas"]["ImageProviderOut"];
+        };
+        /**
+         * ImportRequest
+         * @description 把候选实体导入角色库（重复导入无副作用）。
+         */
+        ImportRequest: {
+            /** Entity Ids */
+            entity_ids?: number[];
         };
         /**
          * IndexEnqueued
@@ -3145,6 +3238,101 @@ export interface operations {
             };
         };
     };
+    list_candidates_api_books__book_id__characters_candidates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                book_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_characters_api_books__book_id__characters_import_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                book_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_character_api_characters__entity_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entity_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     update_character_api_characters__entity_id__patch: {
         parameters: {
             query?: never;
@@ -3159,6 +3347,103 @@ export interface operations {
                 "application/json": components["schemas"]["CharacterUpdate"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_reference_api_characters__entity_id__reference_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entity_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_reference_api_characters__entity_id__reference_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entity_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_reference_api_characters__entity_id__reference_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_reference_api_characters__entity_id__reference_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entity_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

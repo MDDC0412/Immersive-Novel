@@ -34,7 +34,8 @@ SYSTEM_PROMPT = (
     "{\n"
     '  "summary": "120 字以内的本章梗概",\n'
     '  "entities": {\n'
-    '    "new": [{"name": "人物或组织名", "description": "一句话说明"}],\n'
+    '    "new": [{"name": "人物或组织名", "type": "person|place|org|work|other",\n'
+    '             "description": "一句话说明"}],\n'
     '    "aliases": [{"alias": "文中的其他叫法", "canonical": "正式名"}]\n'
     "  },\n"
     '  "scenes": [\n'
@@ -42,7 +43,8 @@ SYSTEM_PROMPT = (
     '     "visual_prompt": "用于绘图的英文提示词"}\n'
     "  ]\n"
     "}\n"
-    "要求：entities 只列本章新出现或新确认的；aliases 只在正文里确实用了别的称呼时才给；\n"
+    "要求：entities 只列本章新出现或新确认的；type 只能是 person/place/org/work/other 之一，"
+    "人物一律 person；aliases 只在正文里确实用了别的称呼时才给；\n"
     "scenes 按剧情转折切 2-5 段；para_range 用下面正文里标注的段落号；没有就输出空数组。"
 )
 
@@ -122,7 +124,16 @@ def parse_summary(text: str, *, seg_min: int, seg_max: int) -> SummaryResult:
                 continue
             name = str(item.get("name") or "").strip()
             if name:
-                entities.append({"name": name, "description": str(item.get("description") or "")})
+                kind = str(item.get("type") or "").strip().lower()
+                if kind not in {"person", "place", "org", "work", "other"}:
+                    kind = ""
+                entities.append(
+                    {
+                        "name": name,
+                        "kind": kind,
+                        "description": str(item.get("description") or ""),
+                    }
+                )
         for item in entities_raw.get("aliases") or []:
             if not isinstance(item, dict):
                 continue

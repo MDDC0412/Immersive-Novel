@@ -376,10 +376,8 @@ def test_detect_cast_orders_by_first_occurrence():
     assert len(cast_service.detect_in_text(text, many, {})) == 3
 
 
-async def test_character_cards_and_manual_cast(client: TestClient):
-    """角色卡可改外貌/seed；每幕可手动指定出场角色并覆盖自动识别。"""
-    from sqlalchemy import select
-
+async def test_character_library_import_lock_and_reference(client: TestClient):
+    """角色库流程：候选 → 导入 → 编辑/锁定/参考图 → 删除 → 还能重新导入。"""
     from app.db.models import Entity, EntityAlias
 
     await init_db()
@@ -391,17 +389,29 @@ async def test_character_cards_and_manual_cast(client: TestClient):
             book_id=book_id,
             canonical_name="韩立",
             description="主角",
+            kind="person",
             appearance="a young man in a grey robe",
             image_seed=123456,
         )
-        session.add(entity)
+        place = Entity(book_id=book_id, canonical_name="黄枫谷", description="门派", kind="place")
+        session.add_all([entity, place])
         await session.flush()
         session.add(EntityAlias(entity_id=entity.id, book_id=book_id, alias="立儿"))
         await session.commit()
-        entity_id = entity.id
+        entity_id, place_id = entity.id, place.id
 
-    cards = client.get(f"/api/books/{book_id}/characters").json()
-    card = next(item for item in cards["items"] if item["id"] == entity_id)
+    # 导入前角色库是空的；候选里只有人物，不含地点
+    assert client.get(f"/api/books/{book_id}/characters").json()["items"] == []
+    candidates = client.get(f"/api/books/{book_id}/characters/candidates").json()["items"]
+    assert [item["name"] for item in candidates] == ["韩立"]
+
+    imported = client.post(
+        f"/api/books/{book_id}/characters/import", json={"entity_ids": [entity_id]}
+    ).json()
+    assert [item["name"] for item in imported["items"]] == ["韩立"]
+    assert client.get(f"/api/books/{book_id}/characters/candidates").json()["items"] == []
+
+    card = imported["items"][0]
     assert card["appearance"] == "a young man in a grey robe"
     assert card["seed"] == 123456 and card["seed_locked"] is True
 
@@ -412,12 +422,64 @@ async def test_character_cards_and_manual_cast(client: TestClient):
     assert "swordsman" in edited["appearance"]
     assert edited["seed_locked"] is False  # seed 传 null = 回到按名字派生
 
+    # 参考图：上传 → 能取 → 锁定后不能换 → 删除
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 16
+    uploaded = client.post(
+        f"/api/characters/{entity_id}/reference",
+        files={"file": ("ref.png", png, "image/png")},
+    ).json()
+    assert uploaded["reference_url"] == f"/api/characters/{entity_id}/reference"
+    assert client.get(uploaded["reference_url"]).status_code == 200
+
+    locked = client.patch(f"/api/characters/{entity_id}", json={"locked": True}).json()
+    assert locked["locked"] is True
+    assert client.patch(f"/api/characters/{entity_id}", json={"appearance": "x"}).status_code == 409
+    assert client.delete(f"/api/characters/{entity_id}").status_code == 409
+    assert (
+        client.post(
+            f"/api/characters/{entity_id}/reference",
+            files={"file": ("ref.png", png, "image/png")},
+        ).status_code
+        == 409
+    )
+
+    client.patch(f"/api/characters/{entity_id}", json={"locked": False})
+    assert client.delete(f"/api/characters/{entity_id}").status_code == 204
+    assert client.get(f"/api/books/{book_id}/characters").json()["items"] == []
+    # 删除只是移出库：还能重新导入
+    back = client.get(f"/api/books/{book_id}/characters/candidates").json()["items"]
+    assert [item["id"] for item in back] == [entity_id]
+
+    # 手动出场只能从角色库里选
     listed = client.get(f"/api/books/{book_id}/chapters/0/scenes").json()["scenes"]
     scene_id = listed[0]["id"]
+    assert (
+        client.patch(
+            f"/api/scenes/{scene_id}/cast",
+            json={"locked": True, "entity_ids": [place_id]},
+        ).status_code
+        == 400
+    )
 
+
+async def test_manual_cast_requires_library_member(client: TestClient):
+    """手动出场名单只接受库内角色；导入后可以指定，场景列表回显「手动」。"""
+    from app.db.models import Entity
+
+    await init_db()
+    book_id, chapter_ids = _make_book(client, "手动出场书")
+    await _add_summary(book_id, chapter_ids[0], SCENES)
+    async with SessionLocal() as session:
+        entity = Entity(book_id=book_id, canonical_name="韩立", description="主角", kind="person")
+        session.add(entity)
+        await session.commit()
+        entity_id = entity.id
+    client.post(f"/api/books/{book_id}/characters/import", json={"entity_ids": [entity_id]})
+
+    listed = client.get(f"/api/books/{book_id}/chapters/0/scenes").json()["scenes"]
+    scene_id = listed[0]["id"]
     casted = client.patch(
-        f"/api/scenes/{scene_id}/cast",
-        json={"locked": True, "entity_ids": [entity_id]},
+        f"/api/scenes/{scene_id}/cast", json={"locked": True, "entity_ids": [entity_id]}
     ).json()
     assert casted["locked"] is True
     assert [member["name"] for member in casted["cast"]] == ["韩立"]
@@ -427,14 +489,7 @@ async def test_character_cards_and_manual_cast(client: TestClient):
     assert first["cast_locked"] is True
     assert [member["name"] for member in first["cast"]] == ["韩立"]
 
-    # 解除锁定：回到自动识别（这一幕正文里没有「韩立」，所以为空）
     client.patch(f"/api/scenes/{scene_id}/cast", json={"locked": False})
-    async with SessionLocal() as session:
-        from app.db.models import Scene
-
-        scene = await session.get(Scene, scene_id)
-        assert scene is not None and scene.cast_locked is False
-        assert list(await session.scalars(select(Entity).where(Entity.book_id == book_id)))
 
 
 def test_character_prompt_includes_appearance():

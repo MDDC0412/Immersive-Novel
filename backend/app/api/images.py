@@ -23,6 +23,7 @@ from app.schemas.images import (
     ImageStatusOut,
     PrefetchRequest,
     PrefetchResult,
+    RegenerateRequest,
     SceneListOut,
     SceneOut,
     SceneUpdate,
@@ -122,10 +123,18 @@ async def update_scene(
 async def regenerate(
     scene_id: int,
     request: Request,
+    payload: RegenerateRequest | None = None,
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, object]:
     """重新生成这个场景的图（入队，不阻塞请求）。"""
-    job = await image_service.regenerate_scene(session, get_queue(request), scene_id)
+    options = payload or RegenerateRequest()
+    job = await image_service.regenerate_scene(
+        session,
+        get_queue(request),
+        scene_id,
+        aspect_ratio=options.aspect_ratio,
+        upscale=options.upscale,
+    )
     return {"job_id": job.id, "status": job.status, "priority": job.priority}
 
 
@@ -206,6 +215,8 @@ async def prefetch(
         per_chapter_min=payload.per_chapter_min,
         per_chapter_max=payload.per_chapter_max,
         force=payload.force,
+        aspect_ratio=payload.aspect_ratio,
+        upscale=payload.upscale,
     )
     by_priority = Counter(str(job.priority) for job in jobs)
     detail = ""

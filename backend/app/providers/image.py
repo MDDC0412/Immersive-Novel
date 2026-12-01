@@ -13,12 +13,16 @@ from __future__ import annotations
 import base64
 import binascii
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from app.core.errors import AppError, ErrorCode
 from app.providers.base import ProviderSpec, request_bytes, request_json, request_multipart
 
 _SIZE_RE = re.compile(r"^(\d+)x(\d+)$")
+
+# 生图不是「点一下就回」的请求：本地 MOSS 4 步约 50 s，50 步可到 5 分钟。
+# 用 600 s 且**只试一次**——超时重试只会让用户多等一倍，而且服务端可能已经画完。
+IMAGE_TIMEOUT = 600.0
 
 # 模型名里带这些词的，才敢认为它支持「图生图 / 参考图」。
 # 探不到就返回 None，交给用户在自己的供应商配置里勾选（需求 §3.9：reference_lock 无法可靠探测）。
@@ -145,12 +149,17 @@ async def generate(
     if not prompt.strip():
         raise AppError(ErrorCode.BAD_REQUEST, "生图提示词是空的，无法生成。", status_code=400)
 
+    slow = replace(spec, timeout=IMAGE_TIMEOUT)
     payload = await request_json(
-        spec, "POST", f"{spec.root}/images/generations", json=_body(spec, prompt, size, seed)
+        slow,
+        "POST",
+        f"{slow.root}/images/generations",
+        json=_body(slow, prompt, size, seed),
+        attempts=1,
     )
-    data = await _decode(spec, payload)
+    data = await _decode(slow, payload)
     width, height = _dims(size)
-    return ImageResult(data=data, model=spec.model, width=width, height=height, seed=seed)
+    return ImageResult(data=data, model=slow.model, width=width, height=height, seed=seed)
 
 
 async def edit(
@@ -179,10 +188,11 @@ async def edit(
             data[key] = str(value)
 
     payload = await request_multipart(
-        spec,
+        replace(spec, timeout=IMAGE_TIMEOUT),
         f"{spec.root}/images/edits",
         data=data,
         files={"image": ("reference.png", image, "image/png")},
+        attempts=1,
     )
     raw = await _decode(spec, payload)
     width, height = _dims(size)
@@ -207,6 +217,8 @@ def infer_capabilities(models: list[str]) -> dict[str, bool]:
     return {
         "text_to_image": True,
         "image_edit": any(hint in joined for hint in _EDIT_HINTS),
+        # 本地 MOSS 用 `-up` 后缀表示「生成后自动超分」，这是能从模型名看出来的
+        "upscale": any(name.endswith("-up") for name in models),
         "reference_lock": False,  # 无法可靠探测，必须用户显式勾选（需求 §3.9）
     }
 

@@ -27,6 +27,7 @@ from app.db.models import (
 )
 from app.db.session import SessionLocal, init_db
 from app.main import app
+from app.schemas.providers import ProviderIn
 from app.services.images import prompt as prompt_builder
 from app.services.images import scenes as scene_service
 from app.services.images import service as image_service
@@ -60,6 +61,15 @@ SCENES = [
 def client():
     with TestClient(app) as c:
         yield c
+
+
+@pytest.fixture(autouse=True)
+async def _clean_image_providers():
+    """用例里造的图像供应商必须清掉：留着会让「首启种子」用例数多一条记录。"""
+    yield
+    await init_db()
+    async with SessionLocal() as session:
+        await _clear_image_provider(session)
 
 
 async def _clear_image_provider(session) -> None:
@@ -300,3 +310,71 @@ async def test_export_zip_contains_manifest(client: TestClient):
 def test_image_job_limits_are_one():
     # 本地 GPU 任务必须串行（需求 §3.9）：这条是硬约束，不是调优参数
     assert DEFAULT_KIND_LIMITS["image"] == 1
+
+
+def test_aspect_sizes_and_upscale_model_resolution():
+    """画幅 → size；`-up` 变体把 size 当目标尺寸（4K），服务不支持就退回原模型。"""
+    assert image_service.target_size("16:9", upscale=False) == "960x540"
+    assert image_service.target_size("1:1", upscale=False) == "960x960"
+    assert image_service.target_size("16:9", upscale=True) == "3840x2160"
+
+    model, used = image_service.resolve_model(
+        "moss-image-sft-turbo", {"upscale": True}, upscale=True
+    )
+    assert used is True and model == "moss-image-sft-turbo-up"
+    # 已经选了 -up 的模型：原样返回
+    assert image_service.resolve_model("x-up", {}, upscale=True) == ("x-up", True)
+    # 服务没声明超分能力：降级成普通模型，不报错
+    assert image_service.resolve_model("cloud-image", {}, upscale=True) == ("cloud-image", False)
+
+
+async def test_generate_uses_aspect_and_upscale_variant(client: TestClient, monkeypatch):
+    """真实走一遍 generate_for_scene：确认 size 和模型名都被换成了超分版本。"""
+    from app.providers import image as image_provider
+    from app.providers.image import ImageResult
+    from app.services import providers as provider_service
+
+    await init_db()
+    async with SessionLocal() as session:
+        await session.execute(delete(Provider).where(Provider.kind == "image"))
+        await session.commit()
+        await provider_service.create_provider(
+            session,
+            ProviderIn(
+                kind="image",
+                name="本地 MOSS 测试",
+                protocol="openai",
+                base_url="http://127.0.0.1:8188/v1",
+                model="moss-image-sft-turbo",
+                api_key="local",
+                capabilities={"text_to_image": True, "upscale": True},
+                is_default=True,
+            ),
+        )
+        book_id, chapter_ids = _make_book(client, "超分书")
+        await _add_summary(book_id, chapter_ids[0], SCENES)
+        await scene_service.sync_chapter(session, chapter_ids[0])
+        scene = (await scene_service.list_for_chapter(session, chapter_ids[0]))[0]
+
+        captured: dict[str, object] = {}
+
+        async def fake_generate(spec, *, prompt, size, seed=None):
+            captured.update(size=size, model=spec.model, prompt=prompt)
+            return ImageResult(
+                data=b"\x89PNG\r\n\x1a\n" + b"0" * 16,
+                model=spec.model,
+                width=3840,
+                height=2160,
+            )
+
+        monkeypatch.setattr(image_provider, "generate", fake_generate)
+        asset = await image_service.generate_for_scene(
+            session, scene.id, aspect_ratio="16:9", upscale=True
+        )
+
+        assert captured["size"] == "3840x2160"
+        assert str(captured["model"]).endswith("-up")
+        assert asset.path.startswith(f"images/{book_id}/")
+        await session.refresh(scene)
+        assert scene.image_status == "ready"
+        assert scene.image_path == asset.path

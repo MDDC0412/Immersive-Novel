@@ -12,6 +12,9 @@ ImageStatus = Literal["pending", "queued", "generating", "ready", "failed"]
 # 预生成范围：默认只跑「当前章 + 下一章」（额度控制，需求 §3.9）
 PrefetchScope = Literal["current_next", "range", "all"]
 
+# 画幅：MOSS 基础图长边 960；带 -up 的模型按目标尺寸生成再超分到 4K
+AspectRatio = Literal["16:9", "3:2", "1:1", "2:3"]
+
 
 class SceneOut(BaseModel):
     id: int
@@ -73,8 +76,18 @@ class PrefetchRequest(BaseModel):
     chapter_to: int | None = Field(default=None, ge=0)
     per_chapter_min: int = Field(default=0, ge=0, le=4)
     per_chapter_max: int = Field(default=1, ge=0, le=4)
+    # 画幅与超分：写进任务 payload，worker 执行时读取
+    aspect_ratio: AspectRatio = "16:9"
+    upscale: bool = True
     # 已 ready 的场景要不要重画（默认不重画，省钱）
     force: bool = False
+
+
+class RegenerateRequest(BaseModel):
+    """单场景重画时的画幅 / 超分选项（不传就用默认）。"""
+
+    aspect_ratio: AspectRatio = "16:9"
+    upscale: bool = True
 
 
 class PrefetchResult(BaseModel):

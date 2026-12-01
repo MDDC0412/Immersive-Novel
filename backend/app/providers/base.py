@@ -142,17 +142,19 @@ async def request_json(
     *,
     json: Any | None = None,
     params: dict[str, Any] | None = None,
+    attempts: int = _MAX_ATTEMPTS,
 ) -> Any:
     """发出站请求并返回解析后的 JSON。
 
-    可重试错误按 0.5s / 1.0s 退避重试两次；不可重试的错误立刻抛出。
+    可重试错误按 0.5s / 1.0s 退避重试；不可重试的错误立刻抛出。
+    `attempts=1` 用于本地生图这类「一次就要几十秒、重试只会加倍等待」的调用。
     """
     headers = {"Content-Type": "application/json"}
     if spec.api_key:
         headers["Authorization"] = f"Bearer {spec.api_key}"
 
     last_error: AppError | None = None
-    for attempt in range(1, _MAX_ATTEMPTS + 1):
+    for attempt in range(1, max(1, attempts) + 1):
         try:
             resp = await _http().request(
                 method,
@@ -249,6 +251,7 @@ async def request_multipart(
     *,
     data: dict[str, str],
     files: dict[str, tuple[str, bytes, str]],
+    attempts: int = _MAX_ATTEMPTS,
 ) -> Any:
     """multipart 上传（图生图 / 参考图）。返回解析后的 JSON。"""
     headers = {}
@@ -256,7 +259,7 @@ async def request_multipart(
         headers["Authorization"] = f"Bearer {spec.api_key}"
 
     last_error: AppError | None = None
-    for attempt in range(1, _MAX_ATTEMPTS + 1):
+    for attempt in range(1, max(1, attempts) + 1):
         try:
             resp = await _http().post(
                 url,

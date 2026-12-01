@@ -27,7 +27,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: [];
   refresh: [];
-  regenerate: [sceneId: number];
   "toggle-bg": [];
 }>();
 const router = useRouter();
@@ -51,6 +50,8 @@ const form = reactive({
   max: 1,
   from: 1,
   to: 1,
+  aspect: "16:9" as "16:9" | "3:2" | "1:1" | "2:3",
+  upscale: true,
 });
 const busy = ref(false);
 const editingId = ref<number | null>(null);
@@ -94,6 +95,20 @@ async function copyPrompt(scene: SceneOut) {
   }
 }
 
+/** 单场景重画：沿用面板上选的画幅与超分。 */
+async function regenerate(scene: SceneOut) {
+  try {
+    await imagesApi.regenerate(scene.id, {
+      aspect_ratio: form.aspect,
+      upscale: form.upscale,
+    });
+    ElMessage.success("已排队，画完会自动出现");
+    emit("refresh");
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : "排队失败");
+  }
+}
+
 async function runPrefetch() {
   if (form.max === 0) {
     ElMessage.info("每章张数是 0：不会生成任何图。调大上限再来。");
@@ -107,6 +122,8 @@ async function runPrefetch() {
       chapter_to: Math.max(0, form.to - 1),
       per_chapter_min: form.min,
       per_chapter_max: form.max,
+      aspect_ratio: form.aspect,
+      upscale: form.upscale,
       force: false,
     });
     if (result.enqueued > 0) {
@@ -203,6 +220,19 @@ async function exportZip() {
           最多
           <input v-model.number="form.max" type="number" min="0" max="4" />
         </label>
+        <label>
+          画幅
+          <select v-model="form.aspect">
+            <option value="16:9">16:9 宽屏</option>
+            <option value="3:2">3:2 照片</option>
+            <option value="1:1">1:1 方形</option>
+            <option value="2:3">2:3 竖幅</option>
+          </select>
+        </label>
+        <label class="check">
+          <input v-model="form.upscale" type="checkbox" />
+          生成后超分（4K）
+        </label>
       </div>
       <p v-if="maxWarning" class="warn-text small">
         每章超过 3 张会明显吃 API 额度，确认前先只跑一章看看效果。
@@ -236,7 +266,7 @@ async function exportZip() {
           <button
             class="ghost-btn"
             :disabled="providerMissing"
-            @click="emit('regenerate', scene.id)"
+            @click="regenerate(scene)"
           >
             重新生成
           </button>

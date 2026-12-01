@@ -917,6 +917,21 @@ export interface components {
              */
             with_rerank: boolean;
             /**
+             * With Images
+             * @default false
+             */
+            with_images: boolean;
+            /**
+             * Images Per Chapter
+             * @default 1
+             */
+            images_per_chapter: number;
+            /**
+             * With Upscale
+             * @default false
+             */
+            with_upscale: boolean;
+            /**
              * Whole Book
              * @default false
              */
@@ -1263,6 +1278,17 @@ export interface components {
              */
             per_chapter_max: number;
             /**
+             * Aspect Ratio
+             * @default 16:9
+             * @enum {string}
+             */
+            aspect_ratio: "16:9" | "3:2" | "1:1" | "2:3";
+            /**
+             * Upscale
+             * @default true
+             */
+            upscale: boolean;
+            /**
              * Force
              * @default false
              */
@@ -1513,6 +1539,23 @@ export interface components {
         RebuildOut: {
             /** Chapter Count */
             chapter_count: number;
+        };
+        /**
+         * RegenerateRequest
+         * @description 单场景重画时的画幅 / 超分选项（不传就用默认）。
+         */
+        RegenerateRequest: {
+            /**
+             * Aspect Ratio
+             * @default 16:9
+             * @enum {string}
+             */
+            aspect_ratio: "16:9" | "3:2" | "1:1" | "2:3";
+            /**
+             * Upscale
+             * @default true
+             */
+            upscale: boolean;
         };
         /** SceneListOut */
         SceneListOut: {
@@ -2993,7 +3036,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RegenerateRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             202: {

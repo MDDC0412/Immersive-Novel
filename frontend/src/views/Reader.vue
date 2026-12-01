@@ -102,16 +102,6 @@ function toggleBackground() {
   localStorage.setItem("novel:scene-bg", bgEnabled.value ? "1" : "0");
 }
 
-async function onRegenerate(sceneId: number) {
-  try {
-    await imagesApi.regenerate(sceneId);
-    ElMessage.success("已排队，画完会自动出现");
-    if (current.value) await loadScenes(current.value.idx);
-  } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : "排队失败");
-  }
-}
-
 /** 点引用角标：跳到那一段并闪一下，让「答案出自哪里」看得见。 */
 async function onCite(citation: Citation) {
   chatOpen.value = false;
@@ -417,7 +407,6 @@ onBeforeUnmount(() => {
         :bg-enabled="bgEnabled"
         @toggle-bg="toggleBackground"
         @refresh="() => current && loadScenes(current.idx)"
-        @regenerate="onRegenerate"
       />
     </el-drawer>
   </div>

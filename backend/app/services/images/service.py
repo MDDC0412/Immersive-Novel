@@ -12,7 +12,7 @@ import json
 import logging
 import uuid
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from sqlalchemy import select, update
@@ -48,7 +48,39 @@ MIN_CHAPTER_CHARS = 200
 # 每章张数的硬上限：需求写 2–4，测试期建议 1；超过 4 不批准（额度会失控）。
 MAX_PER_CHAPTER = 4
 
-_DEFAULT_SIZE = "1536x1024"
+# 画幅 → 基础生成尺寸。MOSS 的长边上限是 960，这里就按 960 给；
+# 云端服务会自己缩放，传 960 也够用（省得白掏 4K 的钱）。
+_BASE_SIZES: dict[str, tuple[int, int]] = {
+    "16:9": (960, 540),
+    "3:2": (960, 640),
+    "1:1": (960, 960),
+    "2:3": (640, 960),
+}
+ASPECTS: tuple[str, ...] = tuple(_BASE_SIZES)
+UPSCALE_FACTOR = 4
+
+
+def target_size(aspect: str, *, upscale: bool) -> str:
+    """画幅 → 请求里的 `size`。
+
+    普通模型：size 就是生成尺寸（长边 960）。
+    `-up` 变体：MOSS 把 size 当**目标尺寸**，内部按 1/4 生成再超分，所以乘 4 到 4K。
+    """
+    width, height = _BASE_SIZES.get(aspect) or _BASE_SIZES["16:9"]
+    if upscale:
+        width, height = width * UPSCALE_FACTOR, height * UPSCALE_FACTOR
+    return f"{width}x{height}"
+
+
+def resolve_model(model: str, flags: dict[str, bool], *, upscale: bool) -> tuple[str, bool]:
+    """要不要切到超分变体。服务没声明 support 就老老实实画普通图，不报错。"""
+    if not upscale:
+        return model, False
+    if model.endswith("-up"):
+        return model, True
+    if flags.get("upscale"):
+        return f"{model}-up", True
+    return model, False
 
 
 @dataclass(slots=True)
@@ -196,8 +228,18 @@ def _upstream_reason(exc: AppError) -> str:
     return exc.message
 
 
-async def generate_for_scene(session: AsyncSession, scene_id: int) -> ImageAsset:
-    """生成（或重新生成）一个场景的图。失败时把场景标成 failed 并写清原因。"""
+async def generate_for_scene(
+    session: AsyncSession,
+    scene_id: int,
+    *,
+    aspect_ratio: str = "16:9",
+    upscale: bool = False,
+) -> ImageAsset:
+    """生成（或重新生成）一个场景的图。失败时把场景标成 failed 并写清原因。
+
+    `aspect_ratio` 决定画幅；`upscale=True` 时若有 `-up` 变体就切过去（4K），
+    服务没声明支持就退回普通尺寸，不报错（降级优先）。
+    """
     scene = await session.get(Scene, scene_id)
     if scene is None:
         raise AppError(ErrorCode.NOT_FOUND, "要画的那个场景不存在。", status_code=404)
@@ -231,15 +273,18 @@ async def generate_for_scene(session: AsyncSession, scene_id: int) -> ImageAsset
     if seed is None and tier == "character":
         seed = prompt_builder.stable_seed(scene.book_id, f"scene-{scene.id}")
 
+    flags = caps(state.provider)
+    model, use_upscale = resolve_model(state.spec.model, flags, upscale=upscale)
+    spec = replace(state.spec, model=model) if model != state.spec.model else state.spec
+    size = target_size(aspect_ratio, upscale=use_upscale)
+
     try:
         if tier == "reference" and reference is not None:
             result = await image_provider.edit(
-                state.spec, prompt=text, image=reference, size=_DEFAULT_SIZE, seed=seed
+                spec, prompt=text, image=reference, size=size, seed=seed
             )
         else:
-            result = await image_provider.generate(
-                state.spec, prompt=text, size=_DEFAULT_SIZE, seed=seed
-            )
+            result = await image_provider.generate(spec, prompt=text, size=size, seed=seed)
     except AppError as exc:
         scene.image_status = "failed"
         scene.error = _upstream_reason(exc)[:500]
@@ -312,12 +357,15 @@ async def prefetch_chapters(
     per_chapter_min: int = 0,
     per_chapter_max: int = 1,
     force: bool = False,
+    aspect_ratio: str = "16:9",
+    upscale: bool = False,
 ) -> tuple[list[TaskJob], int]:
     """给指定章预生成插图。返回 (任务列表, 跳过/空跑的章节数)。
 
     - 每章最多 `per_chapter_max` 张（硬上限 4）；场景不够就按实际数量；
     - 可用场景少于 `per_chapter_min`、章节太短、或没有场景 → 该章 0 张，不算失败；
-    - 已经 ready 的场景默认跳过，`force=True` 才重画。
+    - 已经 ready 的场景默认跳过，`force=True` 才重画；
+    - 画幅与超分写进任务 payload，由 worker 执行时读取（入队时还不知道用哪个模型）。
     """
     book = await session.get(Book, book_id)
     if book is None:
@@ -327,6 +375,9 @@ async def prefetch_chapters(
     current_idx = await _current_chapter_idx(session, book_id)
     max_count = max(0, min(MAX_PER_CHAPTER, per_chapter_max))
     min_count = max(0, min(max_count, per_chapter_min))
+    payload_json = json.dumps(
+        {"aspect_ratio": aspect_ratio, "upscale": bool(upscale)}, ensure_ascii=False
+    )
 
     jobs: list[TaskJob] = []
     if max_count == 0:
@@ -362,13 +413,21 @@ async def prefetch_chapters(
                 book_id=book_id,
                 ref_id=scene.id,
                 priority=_priority_for(chapter.idx, current_idx),
+                payload_json=payload_json,
                 force=force or retry,
             )
             jobs.append(job)
     return jobs, skipped
 
 
-async def regenerate_scene(session: AsyncSession, queue: JobQueue, scene_id: int) -> TaskJob:
+async def regenerate_scene(
+    session: AsyncSession,
+    queue: JobQueue,
+    scene_id: int,
+    *,
+    aspect_ratio: str = "16:9",
+    upscale: bool = False,
+) -> TaskJob:
     """单场景重画：清掉失败标记后按「当前章」优先级入队。"""
     scene = await session.get(Scene, scene_id)
     if scene is None:
@@ -384,6 +443,9 @@ async def regenerate_scene(session: AsyncSession, queue: JobQueue, scene_id: int
         book_id=scene.book_id,
         ref_id=scene.id,
         priority=_priority_for(chapter.idx if chapter else 0, current_idx),
+        payload_json=json.dumps(
+            {"aspect_ratio": aspect_ratio, "upscale": bool(upscale)}, ensure_ascii=False
+        ),
         force=True,
     )
 
@@ -448,11 +510,21 @@ async def export_zip(session: AsyncSession, book_id: int) -> tuple[bytes, str]:
 # 任务队列
 # --------------------------------------------------------------------------- #
 async def handle_image(session: AsyncSession, job: TaskJob) -> None:
-    """`kind="image"` 的处理器：ref_id 是场景 id。"""
+    """`kind="image"` 的处理器：ref_id 是场景 id，payload 里带画幅与超分开关。"""
     scene_id = job.ref_id or 0
     if not scene_id:
         raise AppError(ErrorCode.BAD_REQUEST, "生图任务缺少场景 id。", retryable=False)
-    await generate_for_scene(session, scene_id)
+    try:
+        payload = json.loads(job.payload_json or "{}")
+    except ValueError:
+        payload = {}
+    options = payload if isinstance(payload, dict) else {}
+    await generate_for_scene(
+        session,
+        scene_id,
+        aspect_ratio=str(options.get("aspect_ratio") or "16:9"),
+        upscale=bool(options.get("upscale")),
+    )
 
 
 def install() -> None:

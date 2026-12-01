@@ -449,10 +449,16 @@ entity_aliases(
 
 scenes(
   id, book_id, chapter_id, idx,
-  seg_start, seg_end, beat, visual_prompt,
+  seg_start, seg_end, beat, prompt,
   entity_ids_json, style, seed,
   image_path, image_status,                       -- pending|queued|generating|ready|failed
-  error, created_at, UNIQUE(chapter_id, idx)
+  error, attempts, created_at, UNIQUE(chapter_id, idx)
+)
+image_assets(                                     -- 同一场景的多张候选 / 重生成历史
+  id, scene_id, book_id, path,
+  prompt_used, provider_id, model, width, height, seed,
+  is_current,                                     -- 阅读器正在铺的那张
+  created_at
 )
 ```
 
@@ -632,10 +638,14 @@ BM25 这一路很关键：倒排表本就是全库共享的（一个 token 的 p
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/api/books/{id}/scenes/split` | 触发场景切分（入队） |
-| GET | `/api/books/{id}/chapters/{idx}/scenes` | 场景卡列表 |
-| POST | `/api/scenes/{id}/image` | 生成/重生成（按优先级入队） |
-| POST | `/api/books/{id}/images/prefetch` | 指定章节范围预生成 |
+| POST | `/api/books/{id}/scenes/split` | 触发场景切分（入队）——**M4 未做**：场景来自 M3 摘要，不再重复切分 |
+| GET | `/api/books/{id}/chapters/{idx}/scenes` | 场景卡列表（含当前图像能力与一致性档位） |
+| PATCH | `/api/scenes/{id}` | 改文案 / 提示词 / 风格 / seed（不动已生成的图） |
+| POST | `/api/scenes/{id}/image` | 生成/重生成（按优先级入队，202） |
+| GET | `/api/scenes/{id}/image/file` | 取当前生效的那张图 |
+| POST | `/api/books/{id}/images/prefetch` | 指定范围预生成：`scope=current_next\|range\|all` + 每章下限/上限 |
+| GET | `/api/books/{id}/images/status` | 插图进度（pending/queued/generating/ready/failed） |
+| GET | `/api/books/{id}/images/export` | 导出 zip（含 manifest.json） |
 
 ### 供应商与设置（M1 起）
 
@@ -769,6 +779,12 @@ M2 遗留的「进度只在前端」这条技术债到此关闭。
 - 场景切换用交叉淡入（300–500 ms）；目标图未就绪时保持上一张或纯色渐变，**不允许出现空窗/黑屏**。
 - 静音阅读时同样显示；播放时与句子推进共用同一映射，不另设一套逻辑。
 - 用户可一键隐藏背景层（阅读偏好），隐藏不影响已生成图片与队列。
+- 每章张数由用户设下限/上限（上限 0 = 关闭，1–4）：短章、可用场景不足、或上限为 0 时该章
+  0 张，属正常状态而非失败（需求 §3.9）。
+- 图还没生成好时显示**场景卡占位**（文案 + 「重新生成」），不出现黑屏/空窗；失败原因显示在卡片里，
+  不弹窗、不阻塞阅读。
+- 生图任务统一走 `kind="image"`，队列并发固定 1（`DEFAULT_KIND_LIMITS["image"] = 1`），
+  与本地 TTS 共用 GPU 互斥。
 
 ---
 

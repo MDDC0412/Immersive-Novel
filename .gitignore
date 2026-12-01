@@ -32,6 +32,13 @@ API Key.txt
 *key*.txt
 *密钥*.txt
 
+# 本地测试用小说：体积大且受版权保护，只作为本地测试数据，绝不入库
+/TestNovel/
+/*.txt
+/*.epub
+/*.docx
+/*.mobi
+
 # 代码索引工具（本地生成，不进仓库）
 .codegraph/
 

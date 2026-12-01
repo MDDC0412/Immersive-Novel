@@ -26,6 +26,7 @@ from app.core.errors import AppError, ErrorCode
 from app.db.seed import seed_providers
 from app.db.session import SessionLocal, dispose_engine, init_db
 from app.providers.base import close_client
+from app.services import maintenance
 from app.services.indexing import indexer
 from app.workers.cpu import init_pool, shutdown_pool
 from app.workers.queue import JobQueue
@@ -50,6 +51,7 @@ async def lifespan(app: FastAPI):
 
     # 任务队列：单进程内几个 asyncio worker，靠带条件的 UPDATE 抢任务
     indexer.install()  # 先注册任务类型，再启动 worker
+    maintenance.install()
     queue = JobQueue(SessionLocal, concurrency=settings.app_job_concurrency)
     await queue.start()
     app.state.jobs = queue

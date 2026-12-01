@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from fastapi import APIRouter, Depends, File, UploadFile, status
+from fastapi import APIRouter, Depends, File, Request, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Book
@@ -18,7 +18,7 @@ from app.schemas.books import (
     RebuildOut,
     SegmentOut,
 )
-from app.services import library
+from app.services import library, maintenance
 
 router = APIRouter(prefix="/api/books", tags=["books"])
 
@@ -74,8 +74,18 @@ async def get_book(book_id: int, session: AsyncSession = Depends(get_session)) -
 
 
 @router.delete("/{book_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_book(book_id: int, session: AsyncSession = Depends(get_session)) -> None:
+async def delete_book(
+    book_id: int,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+) -> None:
+    """删书：一次调用清干净，随后在后台把空出来的磁盘空间还回去。
+
+    VACUUM 不在这个请求里同步跑——它要重写整个文件，书库大时会「点删除转圈十几秒」。
+    排成后台任务，接口立刻返回，压缩紧跟着执行。
+    """
     await library.delete_book(session, book_id)
+    await maintenance.enqueue_vacuum(request, session)
 
 
 @router.get("/{book_id}/chapters", response_model=list[ChapterSummary])

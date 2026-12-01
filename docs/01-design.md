@@ -293,6 +293,24 @@ jieba 把「山门前」切成 → 门前          ← 「山门」这个地名�
 > 对应的回归测试在 `tests/test_delete_cascade.py`：删完书后逐个断言上面每一类都归零，
 > 连磁盘目录是否存在都检查。
 
+**删完自动压缩磁盘（2026-12-01）**
+
+SQLite 删行只是把页面标成「可复用」，**文件不会变小**。所以删书之后会自动排一个
+`vacuum` 后台任务，跑 `VACUUM` + `PRAGMA wal_checkpoint(TRUNCATE)` 把空间真正还回去。
+
+| 取舍 | 结论 |
+|---|---|
+| 为什么不用 `PRAGMA auto_vacuum = FULL` | 它每次提交都搬页面，索引 2000 个块的批量写入会被明显拖慢 |
+| 为什么不用 `INCREMENTAL` | 只能回收文件末尾的空闲页，且必须建表前开启（或先整库 VACUUM 才能切换） |
+| 为什么放后台任务而不是删书请求里同步跑 | VACUUM 要重写整个文件，大书库会「点删除转圈十几秒」；排成任务则接口立刻返回 |
+
+**实测（真实库 121 MB）**：`VACUUM` + checkpoint 耗时 **1.39 秒**，
+`app.db` 121.4 → 117.8 MB、`-wal` 40.2 → 0 MB，合计回收 **43.8 MB**。
+
+> 两个踩过的坑：① aiosqlite 上一条语句的游标没关闭时，`VACUUM` 会报
+> *"cannot VACUUM - SQL statements in progress"*（必须显式 `close()`）；
+> ② WAL 模式下只量 `app.db` 会以为「一点没回收」，新内容其实是先进了 `-wal`。
+
 ### 3.2 人物与场景
 
 ```sql

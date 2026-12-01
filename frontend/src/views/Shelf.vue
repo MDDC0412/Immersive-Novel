@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 
@@ -13,6 +13,12 @@ const books = ref<Book[]>([]);
 const loading = ref(false);
 const uploading = ref(false);
 const fileInput = ref<HTMLInputElement | null>(null);
+
+/** 右键 / 「⋯」呼出的操作菜单。坐标是视口坐标，菜单用 position: fixed。 */
+const menu = ref<{ book: Book; x: number; y: number } | null>(null);
+const menuStyle = computed(() =>
+  menu.value ? { left: `${menu.value.x}px`, top: `${menu.value.y}px` } : {},
+);
 
 const formatsLabel = computed(() => capability.formats.join(" / ") || "txt / md / docx / epub");
 
@@ -45,13 +51,47 @@ async function onPick(event: Event) {
   }
 }
 
+/**
+ * 打开操作菜单。
+ * 「⋯」按钮按按钮左下角定位；右键按鼠标位置定位，并夹在视口内避免被裁掉。
+ */
+function openMenu(book: Book, event: MouseEvent | KeyboardEvent) {
+  // 键盘触发时没有鼠标坐标，一律按「⋯」按钮的位置对齐
+  const rect = (event.currentTarget as HTMLElement | null)?.getBoundingClientRect();
+  const rawX = rect ? rect.left : (event as MouseEvent).clientX;
+  const rawY = rect ? rect.bottom + 6 : (event as MouseEvent).clientY;
+  menu.value = {
+    book,
+    x: Math.max(8, Math.min(rawX, window.innerWidth - 168)),
+    y: Math.max(8, Math.min(rawY, window.innerHeight - 120)),
+  };
+}
+
+function closeMenu() {
+  menu.value = null;
+}
+
+function openBook(book: Book) {
+  closeMenu();
+  void router.push({ name: "reader", params: { bookId: book.id } });
+}
+
 async function remove(book: Book) {
+  closeMenu();
   try {
-    await ElMessageBox.confirm(`删除《${book.title}》及其全部章节？`, "确认删除", {
-      confirmButtonText: "删除",
-      cancelButtonText: "取消",
-      type: "warning",
-    });
+    await ElMessageBox.confirm(
+      `删除《${book.title}》？\n正文、章节、朗读音频与索引会一起删除，无法恢复。`,
+      "确认删除",
+      {
+        confirmButtonText: "删除这本书",
+        cancelButtonText: "取消",
+        confirmButtonClass: "el-button--danger",
+        type: "warning",
+        distinguishCancelAndClose: true,
+        // 不预聚焦确认按钮：确认框弹出时连按回车不会把书删掉
+        autofocus: false,
+      },
+    );
   } catch {
     return;
   }
@@ -64,13 +104,22 @@ async function remove(book: Book) {
   }
 }
 
-function open(book: Book) {
-  void router.push({ name: "reader", params: { bookId: book.id } });
+function onEsc(event: KeyboardEvent) {
+  if (event.key === "Escape") closeMenu();
 }
 
 onMounted(() => {
   void refresh();
   void capability.load();
+  window.addEventListener("click", closeMenu);
+  window.addEventListener("scroll", closeMenu, true);
+  window.addEventListener("keydown", onEsc);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("click", closeMenu);
+  window.removeEventListener("scroll", closeMenu, true);
+  window.removeEventListener("keydown", onEsc);
 });
 </script>
 
@@ -80,9 +129,7 @@ onMounted(() => {
       <div class="brand">
         <span class="kicker">IMMERSIVE NOVEL</span>
         <h1>书架</h1>
-        <p class="sub">
-          支持 {{ formatsLabel }}；上传后自动切章，可随时修正。
-        </p>
+        <p class="sub">支持 {{ formatsLabel }}；上传后自动切章，可随时修正。</p>
       </div>
 
       <div class="caps">
@@ -110,10 +157,29 @@ onMounted(() => {
     </section>
 
     <section v-loading="loading" class="grid">
-      <article v-for="book in books" :key="book.id" class="card" @click="open(book)">
+      <article
+        v-for="book in books"
+        :key="book.id"
+        class="card"
+        tabindex="0"
+        :aria-label="book.title"
+        @click="openBook(book)"
+        @keydown.enter="openBook(book)"
+        @contextmenu.prevent="openMenu(book, $event)"
+      >
         <div class="card-top">
           <span class="fmt">{{ book.source_format }}</span>
-          <button class="del" title="删除" @click.stop="remove(book)">×</button>
+          <!-- 平时不显示，悬停或键盘聚焦时才出现；误删风险降到最低 -->
+          <button
+            class="more"
+            type="button"
+            title="更多操作（也可以直接右键）"
+            aria-label="更多操作"
+            @click.stop="openMenu(book, $event)"
+            @keydown.enter.stop.prevent="openMenu(book, $event)"
+          >
+            ⋯
+          </button>
         </div>
         <h2>{{ book.title }}</h2>
         <div class="meta">
@@ -127,5 +193,19 @@ onMounted(() => {
         书架还是空的。上传一个 <code>.txt</code> 就能开始读。
       </p>
     </section>
+
+    <Teleport to="body">
+      <div
+        v-if="menu"
+        class="ctx"
+        :style="menuStyle"
+        @click.stop
+        @contextmenu.prevent
+        @keydown.esc="closeMenu"
+      >
+        <button type="button" @click="openBook(menu!.book)">打开</button>
+        <button type="button" class="danger" @click="remove(menu!.book)">删除…</button>
+      </div>
+    </Teleport>
   </div>
 </template>

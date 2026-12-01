@@ -145,16 +145,62 @@
   color: var(--accent-2);
   text-transform: uppercase;
 }
-.del {
+/* 删除入口平时不出现：悬停卡片或键盘聚焦时才浮现，避免扫过去手一抖就删了书 */
+.more {
   border: 0;
   background: none;
   color: var(--fg-3);
   font-size: 16px;
-  cursor: pointer;
   line-height: 1;
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out), color var(--dur-fast);
 }
-.del:hover {
+.card:hover .more,
+.card:focus-within .more,
+.more:focus-visible {
+  opacity: 1;
+}
+.more:hover {
   color: var(--accent);
+}
+
+/* 书架操作菜单（右键 / ⋯）：fixed 定位，坐标在打开时已夹进视口 */
+.ctx {
+  position: fixed;
+  z-index: var(--z-overlay);
+  min-width: 148px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-2);
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-md);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+}
+.ctx button {
+  text-align: left;
+  border: 0;
+  background: none;
+  color: var(--fg-2);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.ctx button:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--fg);
+}
+.ctx button.danger {
+  color: var(--accent);
+}
+.ctx button.danger:hover {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 .card h2 {
   font-family: var(--font-serif);
@@ -315,6 +361,41 @@
   color: var(--accent);
 }
 
+/* 章节导航：顶栏用 compact（随时可翻，不必滑到章末），正文末尾用默认（读完顺手继续） */
+.chapter-nav {
+  display: flex;
+  gap: var(--sp-2);
+}
+.chapter-nav.compact {
+  gap: 2px;
+}
+.chapter-nav.compact button {
+  border: 1px solid transparent;
+  background: none;
+  color: var(--fg-2);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: border-color var(--dur-fast), color var(--dur-fast);
+}
+.chapter-nav.compact button:not(:disabled):hover {
+  border-color: var(--hair);
+  color: var(--fg);
+}
+.chapter-nav.compact button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+/* 窄屏只留箭头，别把顶栏挤爆 */
+@media (max-width: 640px) {
+  .chapter-nav.compact .label {
+    display: none;
+  }
+}
+
 /* 播放态 */
 .player {
   position: fixed;
@@ -347,6 +428,17 @@
   min-width: 0;
   display: grid;
   gap: 3px;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+.player .now:hover b {
+  color: var(--accent);
+}
+/* 用户手动滚动后，跟随会暂停几秒；这里给个不打扰的提示 */
+.player .now .follow-hint {
+  margin-left: var(--sp-2);
+  font-style: normal;
+  color: var(--accent);
 }
 .player .now b {
   font-family: var(--font-serif);

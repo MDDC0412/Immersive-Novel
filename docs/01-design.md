@@ -442,6 +442,8 @@ started → step* → retrieval → delta* → citations → done
 entities(
   id, book_id, canonical_name, description,
   appearance, image_seed,                          -- M4 角色卡：英文外貌 + 固定 seed
+  kind,                                            -- person|place|org|work|other（新索引由模型标注）
+  in_library, locked, reference_path,              -- 角色库：导入 / 锁定 / 参考图
   first_chapter_id, source                         -- llm|rule
 )
 entity_aliases(
@@ -644,9 +646,15 @@ BM25 这一路很关键：倒排表本就是全库共享的（一个 token 的 p
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | POST | `/api/books/{id}/scenes/split` | 触发场景切分（入队）——**M4 未做**：场景来自 M3 摘要，不再重复切分 |
-| GET | `/api/books/{id}/characters` | 角色卡列表（只列看起来像人的实体，含别名/外貌/seed） |
-| PATCH | `/api/characters/{id}` | 改外貌描述 / 固定 seed（seed=null 回到按名字派生） |
-| PATCH | `/api/scenes/{id}/cast` | 手动指定本幕出场角色；`locked=false` 回到自动识别 |
+| GET | `/api/books/{id}/characters` | 角色库（导入前为空） |
+| GET | `/api/books/{id}/characters/candidates` | 可导入候选（未入库 + 像人物；新索引按模型 type，存量按名字启发式） |
+| POST | `/api/books/{id}/characters/import` | 把选中的候选导入角色库（重复导入无副作用） |
+| PATCH | `/api/characters/{id}` | 改外貌 / seed / 锁定；锁定后改内容返回 409 |
+| DELETE | `/api/characters/{id}` | 移出角色库（不删实体；锁定时 409） |
+| POST | `/api/characters/{id}/reference` | 上传参考图（PNG/JPEG/WebP，≤8 MB） |
+| DELETE | `/api/characters/{id}/reference` | 删除参考图 |
+| GET | `/api/characters/{id}/reference` | 取参考图 |
+| PATCH | `/api/scenes/{id}/cast` | 手动指定本幕出场角色（只能选库内角色）；`locked=false` 回到自动识别 |
 | GET | `/api/books/{id}/chapters/{idx}/scenes` | 场景卡列表（含当前图像能力、一致性档位、每幕出场角色） |
 | PATCH | `/api/scenes/{id}` | 改文案 / 提示词 / 风格 / seed（不动已生成的图） |
 | POST | `/api/scenes/{id}/image` | 生成/重生成（按优先级入队，202）；body 可带 `aspect_ratio` / `upscale` |

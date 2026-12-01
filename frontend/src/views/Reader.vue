@@ -177,6 +177,10 @@ onBeforeUnmount(() => {
           <option :value="1">1.0×</option>
           <option :value="1.25">1.25×</option>
           <option :value="1.5">1.5×</option>
+          <option :value="1.75">1.75×</option>
+          <option :value="2">2.0×</option>
+          <option :value="2.5">2.5×</option>
+          <option :value="3">3.0×</option>
         </select>
       </div>
       <span class="chip" :class="{ warn: player.mode !== 'edge' }">{{ modeLabel }}</span>

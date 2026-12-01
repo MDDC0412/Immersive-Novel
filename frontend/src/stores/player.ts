@@ -128,8 +128,9 @@ export const usePlayerStore = defineStore("player", {
     },
 
     setRate(rate: number) {
-      this.rate = rate;
-      if (audioEl) audioEl.playbackRate = rate;
+      // 3x 是听书可用的上限：再快就只剩噪音了
+      this.rate = Math.min(3, Math.max(0.5, rate));
+      if (audioEl) audioEl.playbackRate = this.rate;
     },
 
     persist() {
@@ -145,6 +146,9 @@ export const usePlayerStore = defineStore("player", {
       audioEl ??= new Audio();
       audioEl.src = item.audio_url;
       audioEl.playbackRate = this.rate;
+      // 变速不变调：不开这个，3 倍速会变成花栗鼠
+      audioEl.preservesPitch = true;
+      (audioEl as HTMLAudioElement & { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true;
       audioEl.onended = () => this.next();
       audioEl.onerror = () => this.speakBrowser();
       try {
@@ -164,7 +168,8 @@ export const usePlayerStore = defineStore("player", {
       }
       const utter = new SpeechSynthesisUtterance(item.text);
       utter.lang = "zh-CN";
-      utter.rate = this.rate;
+      // 浏览器朗读的 rate 上限各家不同，统一钳到 3，超了只是更难听
+      utter.rate = Math.min(3, this.rate);
       utter.onend = () => {
         if (this.playing) this.next();
       };

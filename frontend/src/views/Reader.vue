@@ -4,9 +4,11 @@ import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 
 import { booksApi, type Book, type ChapterDetail, type ChapterSummary } from "@/api/books";
+import { usePlayerStore } from "@/stores/player";
 
 const props = defineProps<{ bookId: number }>();
 const router = useRouter();
+const player = usePlayerStore();
 
 const book = ref<Book | null>(null);
 const chapters = ref<ChapterSummary[]>([]);
@@ -16,26 +18,27 @@ const skin = ref<"read" | "play">("read");
 const fontSize = ref(19);
 const loading = ref(false);
 
-const progressKey = computed(() => `novel:progress:${props.bookId}`);
 const chapterTitle = computed(() => current.value?.title ?? "");
 const totalChapters = computed(() => chapters.value.length);
 const canPrev = computed(() => (current.value?.idx ?? 0) > 0);
 const canNext = computed(() => (current.value?.idx ?? 0) < totalChapters.value - 1);
+const modeLabel = computed(() =>
+  player.mode === "edge" ? "Edge-TTS" : "浏览器朗读",
+);
 
 function applySkin() {
   document.documentElement.dataset.skin = skin.value;
 }
 
-function applyFontSize() {
-  document.documentElement.style.setProperty("--fs-body-read", `${fontSize.value}px`);
-}
-
 async function loadChapter(idx: number) {
   loading.value = true;
   try {
-    current.value = await booksApi.chapter(props.bookId, idx);
-    localStorage.setItem(progressKey.value, String(idx));
+    const detail = await booksApi.chapter(props.bookId, idx);
+    current.value = detail;
+    localStorage.setItem(`novel:progress:${props.bookId}`, String(idx));
     window.scrollTo({ top: 0, behavior: "smooth" });
+    // 句子表在建表后即可播放；音频按需合成
+    await player.load(props.bookId, idx, detail.segments);
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : "章节加载失败");
   } finally {
@@ -55,13 +58,42 @@ function toggleSkin() {
   applySkin();
 }
 
+function bumpFont() {
+  fontSize.value = fontSize.value >= 23 ? 17 : fontSize.value + 2;
+  document.documentElement.style.setProperty("--fs-body-read", `${fontSize.value}px`);
+}
+
+function onKey(event: KeyboardEvent) {
+  const tag = (event.target as HTMLElement | null)?.tagName ?? "";
+  if (["INPUT", "TEXTAREA"].includes(tag) || event.code !== "Space") return;
+  event.preventDefault();
+  player.toggle();
+}
+
+// 播放时当前句自动滚动到视野中央
+watch(
+  () => player.idx,
+  (idx) => {
+    player.persist();
+    if (!player.playing) return;
+    requestAnimationFrame(() => {
+      document
+        .querySelector(`[data-utt="${idx}"]`)
+        ?.scrollIntoView({ block: "center", behavior: "smooth" });
+    });
+  },
+);
+
+watch(skin, applySkin);
+
 onMounted(async () => {
   applySkin();
-  applyFontSize();
+  document.documentElement.style.setProperty("--fs-body-read", `${fontSize.value}px`);
+  window.addEventListener("keydown", onKey);
   try {
     book.value = await booksApi.get(props.bookId);
     chapters.value = await booksApi.chapters(props.bookId);
-    const saved = Number(localStorage.getItem(progressKey.value) ?? "0");
+    const saved = Number(localStorage.getItem(`novel:progress:${props.bookId}`) ?? "0");
     const start = Number.isFinite(saved) && saved < chapters.value.length ? saved : 0;
     await loadChapter(start);
   } catch (err) {
@@ -70,15 +102,14 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKey);
+  player.stop();
   document.documentElement.dataset.skin = "read";
 });
-
-watch(skin, applySkin);
-watch(fontSize, applyFontSize);
 </script>
 
 <template>
-  <div class="reader" :class="`skin-${skin}`">
+  <div class="reader">
     <div v-if="skin === 'play'" class="scene-bg" aria-hidden="true"></div>
 
     <header class="reader-head">
@@ -89,7 +120,7 @@ watch(fontSize, applyFontSize);
       </div>
       <div class="tools">
         <button class="ghost" @click="tocOpen = true">目录</button>
-        <button class="ghost" title="字号" @click="fontSize = fontSize >= 23 ? 17 : fontSize + 2">
+        <button class="ghost" @click="bumpFont">
           A{{ fontSize > 19 ? "＋" : "" }}
         </button>
         <button class="ghost" :class="{ on: skin === 'play' }" @click="toggleSkin">
@@ -107,8 +138,19 @@ watch(fontSize, applyFontSize);
         </p>
 
         <article class="prose">
-          <p v-for="seg in current?.segments ?? []" :key="seg.idx" :class="{ quote: seg.kind === 'quote' }">
-            {{ seg.text }}
+          <p v-for="seg in current?.segments ?? []" :key="seg.idx">
+            <template v-if="(player.bySegment.get(seg.idx) ?? []).length">
+              <span
+                v-for="u in player.bySegment.get(seg.idx)"
+                :key="u.idx"
+                class="utt"
+                :class="{ cur: u.idx === player.idx }"
+                :data-utt="u.idx"
+                @click="player.seek(u.idx)"
+                >{{ u.text }}</span
+              >
+            </template>
+            <template v-else>{{ seg.text }}</template>
           </p>
         </article>
 
@@ -119,13 +161,25 @@ watch(fontSize, applyFontSize);
       </div>
     </main>
 
-    <footer v-if="skin === 'play'" class="player">
-      <button class="disc" disabled title="朗读将在 M2 开放">▶</button>
+    <footer class="player">
+      <button class="disc" :disabled="!player.total" @click="player.toggle()">
+        {{ player.playing ? "❚❚" : "▶" }}
+      </button>
       <div class="now">
         <b>{{ chapterTitle }}</b>
-        <span>朗读模块将在 M2 接入 TTS，这里先展示播放态</span>
+        <span>{{ player.idx + 1 }} / {{ player.total || 0 }} 句 · {{ modeLabel }}</span>
       </div>
-      <span class="chip warn">TTS 未配置</span>
+      <div class="ctrl">
+        <button :disabled="player.idx <= 0" @click="player.prev()">上一句</button>
+        <button :disabled="player.idx + 1 >= player.total" @click="player.next()">下一句</button>
+        <select :value="player.rate" @change="player.setRate(Number(($event.target as HTMLSelectElement).value))">
+          <option :value="0.8">0.8×</option>
+          <option :value="1">1.0×</option>
+          <option :value="1.25">1.25×</option>
+          <option :value="1.5">1.5×</option>
+        </select>
+      </div>
+      <span class="chip" :class="{ warn: player.mode !== 'edge' }">{{ modeLabel }}</span>
     </footer>
 
     <el-drawer v-model="tocOpen" title="目录" size="320px" direction="ltr">

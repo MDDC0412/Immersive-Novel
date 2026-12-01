@@ -373,6 +373,51 @@
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
+/* 播放器控制区 */
+.player .ctrl {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.player .ctrl button,
+.player .ctrl select {
+  background: none;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-sm);
+  color: var(--fg-2);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.player .ctrl button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.player .ctrl button:not(:disabled):hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.player .ctrl select option {
+  color: #222;
+}
+
+/* 句级高亮：只有当前句变色，段内其余句子保持原样 */
+.utt {
+  cursor: pointer;
+  border-radius: 2px;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast);
+}
+.utt:hover {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.utt.cur {
+  color: var(--fg);
+  background: linear-gradient(180deg, transparent 64%, var(--accent-soft) 64%);
+  box-shadow: inset 0 -1px 0 var(--accent);
+}
+
 /* 目录抽屉 */
 .toc {
   list-style: none;

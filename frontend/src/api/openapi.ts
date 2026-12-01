@@ -76,6 +76,47 @@ export interface paths {
         patch: operations["rename_chapter_api_books__book_id__chapters__idx__patch"];
         trace?: never;
     };
+    "/api/books/{book_id}/chapters/{idx}/speech": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Speech */
+        get: operations["get_speech_api_books__book_id__chapters__idx__speech_get"];
+        put?: never;
+        /**
+         * Prepare Speech
+         * @description 建立该章的句子表（幂等）。不在这里合成音频，避免开章就卡十几秒。
+         */
+        post: operations["prepare_speech_api_books__book_id__chapters__idx__speech_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/utterances/{utterance_id}/audio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Audio
+         * @description 按需合成并返回音频；同一句只会合成一次。
+         */
+        get: operations["get_audio_api_utterances__utterance_id__audio_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/capability": {
         parameters: {
             query?: never;
@@ -200,6 +241,20 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** ChapterSpeech */
+        ChapterSpeech: {
+            /** Chapter Id */
+            chapter_id: number;
+            /**
+             * Mode
+             * @description edge=服务端音频；browser=前端 speechSynthesis 兜底
+             */
+            mode: string;
+            /** Voice */
+            voice: string;
+            /** Utterances */
+            utterances: components["schemas"]["UtteranceOut"][];
+        };
         /** ChapterSummary */
         ChapterSummary: {
             /** Id */
@@ -272,6 +327,35 @@ export interface components {
             kind: string;
             /** Char Offset */
             char_offset: number;
+        };
+        /** UtteranceOut */
+        UtteranceOut: {
+            /** Id */
+            id: number;
+            /** Idx */
+            idx: number;
+            /**
+             * Seg Idx
+             * @description 所属段落在章内的序号，前端据此定位到段落
+             */
+            seg_idx: number;
+            /** Text */
+            text: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Char Start
+             * @description 在所属段落文本内的起点，供句级高亮切片
+             */
+            char_start: number;
+            /** Char End */
+            char_end: number;
+            /** Duration Ms */
+            duration_ms: number | null;
+            /** Ready */
+            ready: boolean;
+            /** Audio Url */
+            audio_url: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -529,6 +613,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChapterSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_speech_api_books__book_id__chapters__idx__speech_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                book_id: number;
+                idx: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChapterSpeech"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    prepare_speech_api_books__book_id__chapters__idx__speech_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                book_id: number;
+                idx: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChapterSpeech"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_audio_api_utterances__utterance_id__audio_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                utterance_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

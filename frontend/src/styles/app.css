@@ -2,7 +2,8 @@
 
 .app-shell {
   min-height: 100dvh;
-  background: var(--bg);
+  /* 不铺自己的底色：让 body 的主题背景（白天纸色 / 黑夜渐变）透上来 */
+  background: transparent;
   color: var(--fg);
 }
 
@@ -255,15 +256,6 @@ button:disabled {
 .reader {
   min-height: 100dvh;
   position: relative;
-}
-
-.scene-bg {
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  background:
-    radial-gradient(70% 50% at 70% 12%, rgba(214, 176, 114, 0.18), transparent 60%),
-    linear-gradient(180deg, #0a1420 0%, #122234 45%, #070a0d 100%);
 }
 
 .reader-head {
@@ -1741,4 +1733,15 @@ select option {
 [data-skin="play"] select option {
   background-color: var(--bg-2);
   color: var(--fg);
+}
+
+/* 黑夜模式：全站统一底纹（原阅读器「播放模式」那层渐变），避免整页纯黑 */
+[data-skin="play"] body {
+  background-color: #07080a;
+  background-image:
+    radial-gradient(70% 50% at 72% 10%, rgba(214, 176, 114, 0.16), transparent 62%),
+    radial-gradient(55% 45% at 12% 88%, rgba(48, 92, 132, 0.2), transparent 70%),
+    linear-gradient(180deg, #0a1420 0%, #122234 45%, #070a0d 100%);
+  background-attachment: fixed;
+  background-size: cover;
 }

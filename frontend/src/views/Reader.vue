@@ -4,11 +4,15 @@ import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 
 import { booksApi, type Book, type ChapterDetail, type ChapterSummary } from "@/api/books";
+import ChapterNav from "@/components/ChapterNav.vue";
+import { useAutoCenter } from "@/composables/useAutoCenter";
 import { usePlayerStore } from "@/stores/player";
 
 const props = defineProps<{ bookId: number }>();
 const router = useRouter();
 const player = usePlayerStore();
+// 播放时让当前句停在中间（自己扣掉顶栏与播放条，不用 scrollIntoView）
+const { suspended: followSuspended, centerCurrent } = useAutoCenter();
 
 const book = ref<Book | null>(null);
 const chapters = ref<ChapterSummary[]>([]);
@@ -65,22 +69,38 @@ function bumpFont() {
 
 function onKey(event: KeyboardEvent) {
   const tag = (event.target as HTMLElement | null)?.tagName ?? "";
-  if (["INPUT", "TEXTAREA"].includes(tag) || event.code !== "Space") return;
-  event.preventDefault();
-  player.toggle();
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(tag)) return;
+
+  if (event.code === "Space") {
+    event.preventDefault();
+    player.toggle();
+    return;
+  }
+  // 翻章快捷键：翻长书不必滑到底，也不必回到顶栏
+  if (event.key === "[") {
+    event.preventDefault();
+    if (canPrev.value) go(-1);
+  } else if (event.key === "]") {
+    event.preventDefault();
+    if (canNext.value) go(1);
+  }
 }
 
-// 播放时当前句自动滚动到视野中央
+// 播放时当前句自动跟随到屏幕中间（歌词式），用户手动滚动时暂停跟随
 watch(
   () => player.idx,
-  (idx) => {
+  () => {
     player.persist();
     if (!player.playing) return;
-    requestAnimationFrame(() => {
-      document
-        .querySelector(`[data-utt="${idx}"]`)
-        ?.scrollIntoView({ block: "center", behavior: "smooth" });
-    });
+    requestAnimationFrame(() => centerCurrent());
+  },
+);
+
+// 开始播放时先归位一次，避免从半路开播却不在视野里
+watch(
+  () => player.playing,
+  (playing) => {
+    if (playing) requestAnimationFrame(() => centerCurrent());
   },
 );
 
@@ -119,6 +139,7 @@ onBeforeUnmount(() => {
         <span v-if="chapterTitle && chapterTitle !== book?.title">· {{ chapterTitle }}</span>
       </div>
       <div class="tools">
+        <ChapterNav compact :can-prev="canPrev" :can-next="canNext" @prev="go(-1)" @next="go(1)" />
         <button class="ghost" @click="tocOpen = true">目录</button>
         <button class="ghost" @click="bumpFont">
           A{{ fontSize > 19 ? "＋" : "" }}
@@ -154,10 +175,7 @@ onBeforeUnmount(() => {
           </p>
         </article>
 
-        <nav class="pager">
-          <button :disabled="!canPrev" @click="go(-1)">上一章</button>
-          <button :disabled="!canNext" @click="go(1)">下一章</button>
-        </nav>
+        <ChapterNav class="pager" :can-prev="canPrev" :can-next="canNext" @prev="go(-1)" @next="go(1)" />
       </div>
     </main>
 
@@ -165,9 +183,19 @@ onBeforeUnmount(() => {
       <button class="disc" :disabled="!player.total" @click="player.toggle()">
         {{ player.playing ? "❚❚" : "▶" }}
       </button>
-      <div class="now">
+      <div
+        class="now"
+        role="button"
+        tabindex="0"
+        :title="followSuspended ? '跟随已暂停，点一下回到当前句' : '回到当前句'"
+        @click="centerCurrent()"
+        @keydown.enter="centerCurrent()"
+      >
         <b>{{ chapterTitle }}</b>
-        <span>{{ player.idx + 1 }} / {{ player.total || 0 }} 句 · {{ modeLabel }}</span>
+        <span>
+          {{ player.idx + 1 }} / {{ player.total || 0 }} 句 · {{ modeLabel }}
+          <em v-if="followSuspended" class="follow-hint">跟随已暂停</em>
+        </span>
       </div>
       <div class="ctrl">
         <button :disabled="player.idx <= 0" @click="player.prev()">上一句</button>

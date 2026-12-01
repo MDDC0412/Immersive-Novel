@@ -412,8 +412,11 @@ BM25 这一路很关键：倒排表本就是全库共享的（一个 token 的 p
 | POST | `/api/cost/estimate` | **动态预估**：传入书的统计 + 当前开关组合，返回分项 / 合计 / 未计入项 / 预计耗时 |
 | GET | `/api/cost/usage` | 记账查询（按书 / 按动作 / 按时间区间聚合） |
 | GET/PUT | `/api/cost/budget` | 预算上限（单本 / 全库），到达即暂停队列 |
-| GET | `/api/jobs` | 任务队列（含优先级、进度） |
+| GET | `/api/jobs` | 任务队列（含优先级、进度分桶；可按 `book_id` / `status` 过滤） |
 | POST | `/api/jobs/{id}/cancel` | 取消 |
+| POST | `/api/jobs/{id}/retry` | 重新排队（失败/取消后人工重试） |
+| GET | `/api/jobs/kinds` | 当前进程注册了哪些任务类型 |
+| GET | `/api/jobs/books/{id}/summary` | 某本书的任务进度（入库进度可见） |
 
 ---
 
@@ -430,6 +433,20 @@ BM25 这一路很关键：倒排表本就是全库共享的（一个 token 的 p
 - 失败按指数退避重试，参数类错误（400/鉴权）不重试。
 - 进程重启后重放 `running` 状态的孤儿任务。
 - **优先级只有生图/朗读用**：`当前章=0`、`下一章=1`、`全书=2`；同优先级按入队时间。
+
+**M3 落地（2026-12-01，`workers/queue.py`）**
+
+| 规则 | 实现 |
+|---|---|
+| 单进程 | 队列就是几个 `asyncio` worker（默认 2 个），不跨进程抢任务；后端本身也必须单进程（AGENTS.md §2.1） |
+| 抢占原子性 | 先按 `(priority, created_at, id)` 选候选，再 `UPDATE ... WHERE id=? AND status='queued'`，**只看影响行数**；被别的 worker 抢先就重来 |
+| 幂等 | 同 `kind + ref_id` 已有 `queued/running/done` 的记录直接返回那条，不重复入队（避免同一章摘要被算两遍、烧两次钱） |
+| 退避 | 可重试错误 → 状态改回 `queued`，该 worker 等 `backoff_base^attempts`（默认 2s→4s→8s，封顶 60s）后再领下一个；不可重试（鉴权、参数错）直接 `failed` |
+| 孤儿 | `start()` 先把 `running` 全部改回 `queued`（`started_at` 清空） |
+| 未知类型 | 入队时就拒绝并列出已注册类型，避免「排进去了永远不跑」 |
+
+> 退避没有新增 `run_after` 列：单进程本地应用里，让那一个 worker 睡一会儿比加列 + 改文档更简单；
+> 真要支持「定时几点跑」再上列不迟。
 
 ---
 

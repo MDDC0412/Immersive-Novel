@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api import books as books_api
+from app.api import jobs as jobs_api
 from app.api import providers as providers_api
 from app.api import speech as speech_api
 from app.api import system as system_api
@@ -24,6 +25,7 @@ from app.db.seed import seed_providers
 from app.db.session import SessionLocal, dispose_engine, init_db
 from app.providers.base import close_client
 from app.workers.cpu import init_pool, shutdown_pool
+from app.workers.queue import JobQueue
 
 logger = logging.getLogger("novel")
 
@@ -42,7 +44,13 @@ async def lifespan(app: FastAPI):
     async with SessionLocal() as session:
         await seed_providers(session)
     init_pool()
+
+    # 任务队列：单进程内几个 asyncio worker，靠带条件的 UPDATE 抢任务
+    queue = JobQueue(SessionLocal)
+    await queue.start()
+    app.state.jobs = queue
     yield
+    await queue.stop()
     shutdown_pool()
     await close_client()
     await dispose_engine()
@@ -69,6 +77,7 @@ app.add_middleware(
 app.include_router(books_api.router)
 app.include_router(speech_api.router)
 app.include_router(providers_api.router)
+app.include_router(jobs_api.router)
 app.include_router(system_api.router)
 
 

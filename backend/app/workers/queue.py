@@ -1,0 +1,300 @@
+"""任务队列：SQLite 表 + 进程内 worker。
+
+规则（AGENTS.md §4.6）：
+1. **领取靠带条件的 UPDATE**：`... WHERE id=? AND status='queued'`，靠影响行数判断是否抢到，
+   而不是先 SELECT 再 UPDATE（两个 worker 会同时选中同一行）。
+2. **幂等**：同 `kind + ref_id` 已有 queued/running/done 的记录就不再入队，避免重复烧钱。
+3. **失败退避**：可重试的错误按指数退避重新排队；不可重试的（参数错、鉴权失败）直接落 failed。
+4. **孤儿重置**：进程重启时把 `running` 放回 `queued`，否则那些任务永远卡住。
+
+后端是单进程（AGENTS.md §2.1），所以 worker 就是几个 asyncio 任务，不跨进程抢任务。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.core.errors import AppError, ErrorCode
+from app.db.models import TaskJob
+
+logger = logging.getLogger("novel.jobs")
+
+# 处理器签名：拿会话和任务行，自己决定怎么做；业务规则在 services/ 里
+Handler = Callable[[AsyncSession, TaskJob], Awaitable[None]]
+
+_handlers: dict[str, Handler] = {}
+
+DEFAULT_CONCURRENCY = 2
+BACKOFF_BASE_SECONDS = 2.0
+BACKOFF_MAX_SECONDS = 60.0
+
+
+def register(kind: str, handler: Handler) -> None:
+    """注册某类任务的处理器。重复注册以最后一次为准（重载时方便）。"""
+    _handlers[kind] = handler
+
+
+def registered_kinds() -> list[str]:
+    return sorted(_handlers)
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+class JobQueue:
+    def __init__(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        *,
+        concurrency: int = DEFAULT_CONCURRENCY,
+        backoff_base: float = BACKOFF_BASE_SECONDS,
+        backoff_max: float = BACKOFF_MAX_SECONDS,
+    ) -> None:
+        self._session_factory = session_factory
+        self._concurrency = max(1, concurrency)
+        self._backoff_base = backoff_base
+        self._backoff_max = backoff_max
+        self._workers: list[asyncio.Task[None]] = []
+        self._stopping = asyncio.Event()
+
+    # ------------------------------------------------------------------ #
+    # 生命周期
+    # ------------------------------------------------------------------ #
+    async def start(self) -> None:
+        await self.reset_orphans()
+        self._stopping.clear()
+        self._workers = [
+            asyncio.create_task(self._worker(index), name=f"job-worker-{index}")
+            for index in range(self._concurrency)
+        ]
+        logger.info(
+            "任务队列启动：%d 个 worker，已注册任务类型 %s", self._concurrency, registered_kinds()
+        )
+
+    async def stop(self) -> None:
+        self._stopping.set()
+        for worker in self._workers:
+            worker.cancel()
+        await asyncio.gather(*self._workers, return_exceptions=True)
+        self._workers.clear()
+        logger.info("任务队列已停止")
+
+    async def reset_orphans(self) -> int:
+        """把上次进程留下的 running 任务放回队列。"""
+        async with self._session_factory() as session:
+            result = await session.execute(
+                update(TaskJob)
+                .where(TaskJob.status == "running")
+                .values(status="queued", started_at=None)
+            )
+            await session.commit()
+            count = result.rowcount or 0
+        if count:
+            logger.warning("重置了 %d 个上次没跑完的任务", count)
+        return count
+
+    # ------------------------------------------------------------------ #
+    # 入队
+    # ------------------------------------------------------------------ #
+    async def enqueue(
+        self,
+        session: AsyncSession,
+        kind: str,
+        *,
+        book_id: int | None = None,
+        ref_id: int | None = None,
+        priority: int = 2,
+        payload_json: str = "{}",
+        max_attempts: int = 3,
+    ) -> TaskJob:
+        """入队。同 kind + ref_id 已在排队/运行/完成时直接返回那条记录（幂等）。"""
+        if kind not in _handlers:
+            raise AppError(
+                ErrorCode.BAD_REQUEST,
+                f"未知的任务类型 `{kind}`，可用：{'、'.join(registered_kinds()) or '（暂无）'}。",
+                status_code=400,
+            )
+
+        if ref_id is not None:
+            existing = await session.scalar(
+                select(TaskJob)
+                .where(
+                    TaskJob.kind == kind,
+                    TaskJob.ref_id == ref_id,
+                    TaskJob.status.in_(("queued", "running", "done")),
+                )
+                .order_by(TaskJob.id.desc())
+                .limit(1)
+            )
+            if existing is not None:
+                return existing
+
+        job = TaskJob(
+            kind=kind,
+            book_id=book_id,
+            ref_id=ref_id,
+            priority=max(0, min(2, priority)),
+            status="queued",
+            payload_json=payload_json,
+            max_attempts=max(1, max_attempts),
+        )
+        session.add(job)
+        await session.commit()
+        await session.refresh(job)
+        return job
+
+    # ------------------------------------------------------------------ #
+    # 领取与执行
+    # ------------------------------------------------------------------ #
+    async def claim(self) -> TaskJob | None:
+        """抢一个最该跑的任务；抢不到返回 None。
+
+        先按 (priority, created_at) 选候选，再用带条件的 UPDATE 确认 ——
+        只有 UPDATE 影响到行才算真的抢到，别的 worker 改过就重来。
+        """
+        async with self._session_factory() as session:
+            for _ in range(3):
+                candidate = await session.scalar(
+                    select(TaskJob.id)
+                    .where(TaskJob.status == "queued")
+                    .order_by(TaskJob.priority, TaskJob.created_at, TaskJob.id)
+                    .limit(1)
+                )
+                if candidate is None:
+                    return None
+
+                result = await session.execute(
+                    update(TaskJob)
+                    .where(TaskJob.id == candidate, TaskJob.status == "queued")
+                    .values(
+                        status="running",
+                        started_at=_now(),
+                        attempts=TaskJob.attempts + 1,
+                        error="",
+                    )
+                )
+                await session.commit()
+                if result.rowcount:
+                    job = await session.get(TaskJob, candidate)
+                    return job
+            return None
+
+    async def _worker(self, index: int) -> None:
+        logger.debug("worker-%d 就绪", index)
+        while not self._stopping.is_set():
+            job = await self.claim()
+            if job is None:
+                # 空转别烧 CPU：等一小会儿，或者被 stop() 提前叫醒
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._stopping.wait(), timeout=1.0)
+                continue
+            delay = await self._run(job)
+            if delay:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._stopping.wait(), timeout=delay)
+
+    async def _run(self, job: TaskJob) -> float:
+        """执行一个任务；返回需要退避的秒数（0 表示不等待）。"""
+        handler = _handlers.get(job.kind)
+        if handler is None:
+            await self._finish(
+                job.id, status="failed", error=f"没有注册任务类型 {job.kind}", retryable=False
+            )
+            return 0.0
+
+        async with self._session_factory() as session:
+            row = await session.get(TaskJob, job.id)
+            if row is None:
+                return 0.0
+            try:
+                await handler(session, row)
+            except AppError as exc:
+                await self._fail(job, message=exc.message, retryable=exc.retryable)
+                return self._backoff(job) if exc.retryable else 0.0
+            except Exception as exc:  # 未预期错误也要落库，别让 worker 死掉
+                logger.exception("任务 %s 执行失败", job.id)
+                await self._fail(job, message=f"{type(exc).__name__}: {exc}"[:300], retryable=True)
+                return self._backoff(job)
+
+        await self._finish(job.id, status="done")
+        logger.info("任务 %s（%s）完成", job.id, job.kind)
+        return 0.0
+
+    def _backoff(self, job: TaskJob) -> float:
+        return min(self._backoff_max, self._backoff_base ** max(1, job.attempts))
+
+    async def _finish(
+        self,
+        job_id: int,
+        *,
+        status: str,
+        error: str = "",
+        retryable: bool = True,
+    ) -> None:
+        async with self._session_factory() as session:
+            await session.execute(
+                update(TaskJob)
+                .where(TaskJob.id == job_id)
+                .values(status=status, error=error, retryable=retryable, finished_at=_now())
+            )
+            await session.commit()
+
+    async def _fail(self, job: TaskJob, *, message: str, retryable: bool) -> None:
+        """决定是重试还是落 failed。"""
+        can_retry = retryable and job.attempts < job.max_attempts
+        if can_retry:
+            async with self._session_factory() as session:
+                await session.execute(
+                    update(TaskJob)
+                    .where(TaskJob.id == job.id)
+                    .values(status="queued", error=message, retryable=True, started_at=None)
+                )
+                await session.commit()
+            logger.warning(
+                "任务 %s（%s）第 %d 次失败，将重试：%s", job.id, job.kind, job.attempts, message
+            )
+            return
+
+        await self._finish(job.id, status="failed", error=message, retryable=retryable)
+        logger.error("任务 %s（%s）失败：%s", job.id, job.kind, message)
+
+    # ------------------------------------------------------------------ #
+    # 人工干预
+    # ------------------------------------------------------------------ #
+    async def cancel(self, job_id: int) -> TaskJob:
+        async with self._session_factory() as session:
+            job = await session.get(TaskJob, job_id)
+            if job is None:
+                raise AppError(ErrorCode.NOT_FOUND, "找不到这个任务。", status_code=404)
+            if job.status in ("done", "failed", "canceled"):
+                return job
+            job.status = "canceled"
+            job.finished_at = _now()
+            await session.commit()
+            await session.refresh(job)
+            return job
+
+    async def retry(self, job_id: int) -> TaskJob:
+        """把失败/取消的任务重新排队（人工点「重试」）。"""
+        async with self._session_factory() as session:
+            job = await session.get(TaskJob, job_id)
+            if job is None:
+                raise AppError(ErrorCode.NOT_FOUND, "找不到这个任务。", status_code=404)
+            if job.status in ("queued", "running"):
+                return job
+            job.status = "queued"
+            job.attempts = 0
+            job.error = ""
+            job.started_at = None
+            job.finished_at = None
+            await session.commit()
+            await session.refresh(job)
+            return job

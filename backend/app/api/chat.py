@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError, ErrorCode
-from app.db.models import Book
+from app.db.models import Book, Chat
 from app.db.session import SessionLocal, get_session
 from app.schemas.chat import (
     AskIn,
@@ -88,9 +88,23 @@ async def create_chat(payload: ChatIn, session: AsyncSession = Depends(get_sessi
 
 @router.get("", response_model=list[ChatOut])
 async def list_chats(
-    book_id: int | None = None, session: AsyncSession = Depends(get_session)
+    book_id: int | None = None,
+    global_only: bool = False,
+    session: AsyncSession = Depends(get_session),
 ) -> list[ChatOut]:
-    chats = await chat_service.list_chats(session, book_id=book_id)
+    """列会话。
+
+    `global_only=true` 只返回跨书对话（`book_id` 为空）——书架上的对话入口用它；
+    否则按 `book_id` 过滤，不给就是全部。
+    """
+    if global_only:
+        chats = list(
+            await session.scalars(
+                select(Chat).where(Chat.book_id.is_(None)).order_by(Chat.updated_at.desc())
+            )
+        )
+    else:
+        chats = await chat_service.list_chats(session, book_id=book_id)
     return [await _to_chat_out(session, chat) for chat in chats]
 
 

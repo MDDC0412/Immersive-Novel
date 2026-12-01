@@ -4,6 +4,7 @@ import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 
 import { booksApi, type Book } from "@/api/books";
+import ChatPanel from "@/components/ChatPanel.vue";
 import IndexPanel from "@/components/IndexPanel.vue";
 import { useCapabilityStore } from "@/stores/capability";
 
@@ -29,6 +30,19 @@ function openIndex(book: Book) {
   closeMenu();
   indexBook.value = book;
   indexOpen.value = true;
+}
+
+/** 书架上的对话是「全局模式」：跨书问答，不绑某本书。 */
+const chatOpen = ref(false);
+
+function onCite(citation: { book_id: number; chapter_idx: number; seg_start: number }) {
+  chatOpen.value = false;
+  // 跨页跳转带不了 props，先把「要看哪一段」存一下，阅读器加载完再取
+  localStorage.setItem(
+    "novel:pending-cite",
+    JSON.stringify({ chapter_idx: citation.chapter_idx, seg_start: citation.seg_start }),
+  );
+  void router.push({ name: "reader", params: { bookId: citation.book_id } });
 }
 
 const formatsLabel = computed(() => capability.formats.join(" / ") || "txt / md / docx / epub");
@@ -143,15 +157,18 @@ onBeforeUnmount(() => {
         <p class="sub">支持 {{ formatsLabel }}；上传后自动切章，可随时修正。</p>
       </div>
 
-      <div class="caps" @click="router.push({ name: 'providers' })" title="点此配置模型供应商">
-        <span
-          v-for="(state, name) in capability.snapshot?.providers ?? {}"
-          :key="name"
-          class="cap"
-          :class="state.state"
-        >
-          {{ name }}<b>{{ state.state === "ready" ? "已配置" : "未配置" }}</b>
-        </span>
+      <div class="shelf-head-right">
+        <button class="ghost" @click="chatOpen = true">对话</button>
+        <div class="caps" @click="router.push({ name: 'providers' })" title="点此配置模型供应商">
+          <span
+            v-for="(state, name) in capability.snapshot?.providers ?? {}"
+            :key="name"
+            class="cap"
+            :class="state.state"
+          >
+            {{ name }}<b>{{ state.state === "ready" ? "已配置" : "未配置" }}</b>
+          </span>
+        </div>
       </div>
     </header>
 
@@ -226,5 +243,7 @@ onBeforeUnmount(() => {
       :open="indexOpen"
       @close="indexOpen = false"
     />
+
+    <ChatPanel :book-id="null" :open="chatOpen" @close="chatOpen = false" @cite="onCite" />
   </div>
 </template>

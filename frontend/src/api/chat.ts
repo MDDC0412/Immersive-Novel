@@ -15,6 +15,7 @@ export type SearchHit = NonNullable<SearchResult["hits"]>[number];
 /** SSE 里的一步轨迹与事件名。与后端 docs/01-design.md §3.1.8 一一对应。 */
 export interface RetrievalMeta {
   count: number;
+  mode?: string;
   chapter_limit: number | null;
   chapter_limit_text: string;
   reranked: boolean;
@@ -119,8 +120,14 @@ export async function streamAsk(
 }
 
 export const chatApi = {
-  list: (bookId?: number) =>
-    getJson<Chat[]>(`/api/chats${bookId === undefined ? "" : `?book_id=${bookId}`}`),
+  /** 列会话：按书列，或 `globalOnly` 只要跨书对话（书架入口用它）。 */
+  list: (params?: { bookId?: number | null; globalOnly?: boolean }) => {
+    const query = new URLSearchParams();
+    if (params?.bookId != null) query.set("book_id", String(params.bookId));
+    if (params?.globalOnly) query.set("global_only", "true");
+    const suffix = query.toString();
+    return getJson<Chat[]>(`/api/chats${suffix ? `?${suffix}` : ""}`);
+  },
   create: (body: Partial<ChatIn>) => postJson<Chat>("/api/chats", body),
   get: (id: number) => getJson<Chat>(`/api/chats/${id}`),
   patch: (id: number, body: Partial<ChatIn>) => patchJson<Chat>(`/api/chats/${id}`, body),

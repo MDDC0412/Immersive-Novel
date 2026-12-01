@@ -65,15 +65,33 @@ async function loadChapter(idx: number, options: { reset?: boolean } = {}) {
 /** 点引用角标：跳到那一段并闪一下，让「答案出自哪里」看得见。 */
 async function onCite(citation: Citation) {
   chatOpen.value = false;
-  if (current.value?.idx !== citation.chapter_idx) {
-    await loadChapter(citation.chapter_idx);
+  await jumpToSegment(citation.chapter_idx, citation.seg_start);
+}
+
+/** 跳到某一章的第 segStart 段并闪一下。书架跳转过来也走这里。 */
+async function jumpToSegment(chapterIdx: number, segStart: number) {
+  if (current.value?.idx !== chapterIdx) {
+    await loadChapter(chapterIdx);
   }
   await nextTick();
-  const node = document.querySelector<HTMLElement>(`[data-seg="${citation.seg_start}"]`);
+  const node = document.querySelector<HTMLElement>(`[data-seg="${segStart}"]`);
   if (!node) return;
   node.scrollIntoView({ behavior: "smooth", block: "center" });
   node.classList.add("flash");
   window.setTimeout(() => node.classList.remove("flash"), 1800);
+}
+
+/** 从书架点引用跳过来时，localStorage 里留了要看哪一段。 */
+async function consumePendingCite() {
+  const raw = localStorage.getItem("novel:pending-cite");
+  if (!raw) return;
+  localStorage.removeItem("novel:pending-cite");
+  try {
+    const pending = JSON.parse(raw) as { chapter_idx: number; seg_start: number };
+    await jumpToSegment(pending.chapter_idx, pending.seg_start);
+  } catch {
+    // 存的东西坏了就当没有，不影响读书
+  }
 }
 
 /** 句级进度上报（节流）：不节流的话每句一次请求，朗读时就成刷接口了。 */
@@ -195,6 +213,7 @@ onMounted(async () => {
     const saved = Math.max(Number.isFinite(local) ? local : 0, fromServer);
     const start = saved < chapters.value.length ? saved : 0;
     await loadChapter(start);
+    await consumePendingCite();
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : "这本书打不开");
   }
@@ -220,7 +239,7 @@ onBeforeUnmount(() => {
       <div class="tools">
         <ChapterNav compact :can-prev="canPrev" :can-next="canNext" @prev="go(-1)" @next="go(1)" />
         <button class="ghost" @click="tocOpen = true">目录</button>
-        <button class="ghost" @click="chatOpen = true">问</button>
+        <button class="ghost" @click="chatOpen = true">对话</button>
         <button class="ghost" @click="bumpFont">
           A{{ fontSize > 19 ? "＋" : "" }}
         </button>

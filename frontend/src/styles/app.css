@@ -872,7 +872,12 @@ button:disabled {
   }
 }
 
-/* 对话面板 */
+/* 对话面板：气泡式，一眼能分清谁在说话 */
+.shelf-head-right {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
 .chat {
   display: flex;
   flex-direction: column;
@@ -894,20 +899,14 @@ button:disabled {
   font-size: 1rem;
   color: var(--fg);
 }
-.chat-mode {
+.chat-mode-tag {
   margin-left: var(--sp-2);
   font-size: var(--fs-micro);
   letter-spacing: 0.1em;
   padding: 2px 8px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--hair);
-  cursor: pointer;
-}
-.chat-mode.safe {
-  color: var(--accent-2);
-}
-.chat-mode.open {
-  color: var(--accent);
+  color: var(--fg-3);
 }
 .chat-degraded {
   margin: 0;
@@ -928,22 +927,57 @@ button:disabled {
   flex-direction: column;
   gap: var(--sp-3);
 }
-.msg-text {
+/* 一条消息 = 头像 + 气泡。用户靠右、助手靠左，气泡配色也不同 */
+.bubble-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+}
+.bubble-row.from-user {
+  flex-direction: row-reverse;
+}
+.avatar {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  border: 1px solid var(--hair);
+  color: var(--fg-3);
+  background: color-mix(in srgb, var(--bg-2) 70%, transparent);
+}
+.avatar.me {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.bubble {
+  max-width: 82%;
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  line-height: 1.85;
+}
+.from-ai .bubble {
+  background: color-mix(in srgb, var(--bg-2) 78%, transparent);
+  border: 1px solid var(--hair);
+  border-top-left-radius: 4px;
+}
+.from-user .bubble {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  border-top-right-radius: 4px;
+}
+.bubble-text {
   margin: 0;
   white-space: pre-wrap;
-  line-height: 1.85;
   color: var(--fg);
 }
-.msg.user .msg-text {
-  color: var(--fg-3);
-  border-left: 2px solid var(--hair);
-  padding-left: var(--sp-2);
-}
-.msg-cites {
+.bubble-cites {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 6px;
+  margin-top: 7px;
 }
 .cite {
   font-size: 11px;
@@ -957,19 +991,42 @@ button:disabled {
 .cite:hover {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
-.chat-steps {
+.chat-foot {
+  border-top: 1px solid var(--hair);
+  padding-top: var(--sp-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.chat-meta {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
   flex-wrap: wrap;
-  border-top: 1px solid var(--hair);
-  padding-top: var(--sp-2);
-}
-.chat-limit {
   font-size: 11px;
   color: var(--fg-3);
 }
-.chat-limit.warn {
+.ghost.tiny {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+.chat-scope {
+  color: var(--fg-3);
+}
+.chat-notes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--fg-3);
+}
+.chat-notes li::before {
+  content: "· ";
+}
+.chat-notes li.warn {
   color: var(--accent);
 }
 .step-list {
@@ -1023,110 +1080,49 @@ button:disabled {
   outline: none;
   border-color: var(--accent);
 }
-.chat-input .primary {
-  padding: 8px 16px;
+.chat-send {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: stretch;
+}
+/* 模式开关贴在手边，不用滚回去找 */
+.mode-switch {
+  display: flex;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.mode-switch button {
+  flex: 1;
+  padding: 5px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--fg-3);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+.mode-switch button.on {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+.mode-switch button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.chat-send .primary {
+  padding: 8px 18px;
   border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   color: var(--accent);
   cursor: pointer;
 }
-.chat-input .primary:disabled {
+.chat-send .primary:disabled {
   opacity: 0.45;
   cursor: not-allowed;
-}
-
-/* 成本预估 */
-.cost {
-  margin-top: var(--sp-6);
-  padding-top: var(--sp-4);
-  border-top: 1px solid var(--hair);
-}
-.cost-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-}
-.cost-head h2 {
-  margin: 0;
-  font-family: var(--font-serif);
-  font-weight: 400;
-  font-size: 1.1rem;
-  letter-spacing: 0.08em;
-}
-.cost-total {
-  font-size: 1.1rem;
-  color: var(--accent);
-  font-variant-numeric: tabular-nums;
-}
-.cost-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-3);
-  margin: var(--sp-3) 0;
-  font-size: 12px;
-  color: var(--fg-2);
-}
-.cost-controls label {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-.cost-controls select,
-.cost-controls input[type="number"] {
-  padding: 4px 7px;
-  border: 1px solid var(--hair);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--bg-2) 55%, transparent);
-  color: var(--fg);
-  font-family: var(--font-ui);
-  font-size: 12px;
-}
-.cost-controls input[type="number"] {
-  width: 68px;
-}
-.cost-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-.cost-table th,
-.cost-table td {
-  text-align: left;
-  padding: 7px 8px;
-  border-bottom: 1px solid var(--hair);
-  vertical-align: top;
-}
-.cost-table th {
-  font-weight: 400;
-  color: var(--fg-3);
-  letter-spacing: 0.08em;
-}
-.cost-table td em {
-  display: block;
-  font-style: normal;
-  font-size: 11px;
-  color: var(--fg-3);
-  margin-top: 2px;
-}
-.cost-unknown {
-  margin-top: var(--sp-3);
-  font-size: 12px;
-  color: var(--accent);
-}
-.cost-unknown b {
-  letter-spacing: 0.1em;
-}
-.cost-unknown ul,
-.cost-assumptions {
-  margin: 6px 0 0;
-  padding-left: 18px;
-  line-height: 1.8;
-}
-.cost-assumptions {
-  font-size: 11px;
-  color: var(--fg-3);
 }
 
 /* 句级高亮：只有当前句变色，段内其余句子保持原样 */

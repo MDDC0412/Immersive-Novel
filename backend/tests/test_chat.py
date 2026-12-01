@@ -31,6 +31,28 @@ def _parse_sse(body: str) -> list[tuple[str, dict]]:
     return events
 
 
+def test_global_mode_searches_across_books():
+    """全局模式：跨书检索，不做章号限制（书架上的对话默认用它）。"""
+    with TestClient(app) as client:
+        chat = client.post("/api/chats", json={"book_id": None, "mode": "global"}).json()
+        assert chat["mode"] == "global"
+
+        resp = client.post(f"/api/chats/{chat['id']}/messages", json={"question": "随便问"})
+        assert resp.status_code == 200, resp.text
+        events = _parse_sse(resp.text)
+
+    retrieval = next(data for name, data in events if name == "retrieval")
+    assert retrieval["mode"] == "global"
+    assert retrieval["chapter_limit"] is None, "全局模式不该限制章号"
+
+
+def test_switch_mode_on_existing_chat():
+    with TestClient(app) as client:
+        chat = client.post("/api/chats", json={"mode": "companion"}).json()
+        patched = client.patch(f"/api/chats/{chat['id']}", json={"mode": "global"}).json()
+    assert patched["mode"] == "global"
+
+
 def test_chat_crud():
     with TestClient(app) as client:
         created = client.post("/api/chats", json={"book_id": None, "mode": "analysis"})

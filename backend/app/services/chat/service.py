@@ -244,13 +244,22 @@ async def stream_answer(
         )
 
     # ② 检索（剧透边界在这里生效）
-    chapter_limit, scope_notes = await resolve_chapter_limit(
-        session, book_id=chat.book_id, mode=chat.mode
-    )
+    # 三种模式：
+    #   companion = 陪读：只看当前书、只看读到的章
+    #   analysis  = 全书：只看当前书、不限章号
+    #   global    = 全局：跨书检索（书架上的对话默认用它）
+    if chat.mode == "global":
+        search_book_ids: list[int] | None = None
+        chapter_limit, scope_notes = None, []
+    else:
+        search_book_ids = [chat.book_id] if chat.book_id is not None else None
+        chapter_limit, scope_notes = await resolve_chapter_limit(
+            session, book_id=chat.book_id, mode=chat.mode
+        )
     result = await retrieval.search(
         session,
         search_query,
-        book_ids=[chat.book_id] if chat.book_id is not None else None,
+        book_ids=search_book_ids,
         chapter_idx_max=chapter_limit,
         k=8,
     )
@@ -277,6 +286,7 @@ async def stream_answer(
         "retrieval",
         {
             "count": len(result.chunks),
+            "mode": chat.mode,
             "chapter_limit": chapter_limit,
             "chapter_limit_text": chapters_limit_text,
             "reranked": result.reranked,

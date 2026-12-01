@@ -373,7 +373,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Chats */
+        /**
+         * List Chats
+         * @description 列会话。
+         *
+         *     `global_only=true` 只返回跨书对话（`book_id` 为空）——书架上的对话入口用它；
+         *     否则按 `book_id` 过滤，不给就是全部。
+         */
         get: operations["list_chats_api_chats_get"];
         put?: never;
         /** Create Chat */
@@ -421,6 +427,23 @@ export interface paths {
          *     而是自己开一个（与 RAG 项目同样的处理）。
          */
         post: operations["ask_api_chats__chat_id__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cost/estimate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Estimate */
+        post: operations["estimate_api_cost_estimate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -597,7 +620,7 @@ export interface components {
              * @default companion
              * @enum {string}
              */
-            mode: "companion" | "analysis";
+            mode: "companion" | "analysis" | "global";
             /**
              * Mem Mode
              * @default recent
@@ -639,7 +662,7 @@ export interface components {
             /** Title */
             title?: string | null;
             /** Mode */
-            mode?: ("companion" | "analysis") | null;
+            mode?: ("companion" | "analysis" | "global") | null;
             /** Mem Mode */
             mem_mode?: ("recent" | "tokens") | null;
             /** Mem Size */
@@ -669,6 +692,84 @@ export interface components {
              * @default
              */
             quote: string;
+        };
+        /** CostEstimateOut */
+        CostEstimateOut: {
+            /**
+             * Currency
+             * @default CNY
+             */
+            currency: string;
+            /** Items */
+            items?: components["schemas"]["CostItemOut"][];
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+            /** Unknown */
+            unknown?: string[];
+            /** Assumptions */
+            assumptions?: string[];
+        };
+        /** CostItemOut */
+        CostItemOut: {
+            /** Name */
+            name: string;
+            /** Quantity */
+            quantity: number;
+            /** Unit */
+            unit: string;
+            /**
+             * Tokens In
+             * @default 0
+             */
+            tokens_in: number;
+            /**
+             * Tokens Out
+             * @default 0
+             */
+            tokens_out: number;
+            /**
+             * Calls
+             * @default 0
+             */
+            calls: number;
+            /**
+             * Cost
+             * @default 0
+             */
+            cost: number;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
+        /** CostRequest */
+        CostRequest: {
+            /** Book Id */
+            book_id?: number | null;
+            /**
+             * Questions
+             * @default 10
+             */
+            questions: number;
+            /**
+             * With Summary
+             * @default true
+             */
+            with_summary: boolean;
+            /**
+             * With Rerank
+             * @default true
+             */
+            with_rerank: boolean;
+            /**
+             * Whole Book
+             * @default false
+             */
+            whole_book: boolean;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -2164,6 +2265,7 @@ export interface operations {
         parameters: {
             query?: {
                 book_id?: number | null;
+                global_only?: boolean;
             };
             header?: never;
             path?: never;
@@ -2372,6 +2474,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    estimate_api_cost_estimate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CostRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CostEstimateOut"];
                 };
             };
             /** @description Validation Error */

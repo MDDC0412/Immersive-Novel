@@ -6,12 +6,11 @@ import { chatApi, type Chat, type ChatStep, type Citation, type Message } from "
 import { useCapabilityStore } from "@/stores/capability";
 
 /**
- * 右侧对话栏。
+ * 对话面板。书架（全局）和阅读器（陪读）共用同一个组件。
  *
- * 三块内容：① 执行轨迹（点一下展开，能看到检索每一步花多久、为什么跳过）
- * ② 消息正文（引用角标可点，跳到原文）③ 模式开关（陪读只看读到的部分）。
+ * 三块内容：① 消息气泡 ② 输入框旁的模式开关 ③ 可展开的执行过程。
  */
-const props = defineProps<{ bookId: number; open: boolean }>();
+const props = defineProps<{ bookId?: number | null; open: boolean }>();
 const emit = defineEmits<{ close: []; cite: [citation: Citation] }>();
 
 const capability = useCapabilityStore();
@@ -23,14 +22,14 @@ const question = ref("");
 const streaming = ref(false);
 const liveText = ref("");
 const degraded = ref<string[]>([]);
-const chapterLimit = ref("");
+const scopeText = ref("");
 const showSteps = ref(false);
 const listRef = ref<HTMLElement | null>(null);
 
 /**
- * 抽屉的开关用本地 ref + `v-model`，不要用 `:model-value` 单向绑定。
- * 踩过：点引用时父组件把 open 置 false，抽屉自己也在关闭，
- * 两边的状态就对不上了——之后再点「问」打不开（prop 由 true 变 true，没有变化可监听）。
+ * 抽屉开关用本地 ref + v-model。
+ * 踩过：用 `:model-value` 单向绑定时，父组件把 open 置 false、抽屉自己也在关闭，
+ * 两边状态对不上，之后再点「对话」打不开（prop 由 true 变 true，没有变化可监听）。
  */
 const visible = ref(props.open);
 watch(
@@ -41,21 +40,50 @@ watch(visible, (value) => {
   if (!value) emit("close");
 });
 
-const mode = computed(() => chat.value?.mode ?? "companion");
+const hasBook = computed(() => typeof props.bookId === "number");
+const mode = computed(() => chat.value?.mode ?? (hasBook.value ? "companion" : "global"));
 const llmReady = computed(() => capability.snapshot?.providers?.llm?.state === "ready");
 
-/** 轨迹状态 → 记号。写成函数是因为直接索引会碰到 TS 的隐式 any。 */
 const STEP_MARK: Record<string, string> = { done: "✓", skipped: "·", failed: "✗", running: "…" };
 function mark(status: ChatStep["status"]): string {
   return STEP_MARK[status] ?? "?";
 }
 
+/**
+ * 降级原因翻成人话。
+ *
+ * 这些代码是给程序看的，直接甩给用户等于没说——「chapter_layer」谁知道是什么。
+ * `warn` 表示真的出了问题（该提示用户去配置），其余只是「换个办法干」。
+ */
+const DEGRADED_TEXT: Record<string, { text: string; warn: boolean }> = {
+  embed: { text: "没配向量模型，这次只按关键词找", warn: false },
+  rerank: { text: "没配重排模型，结果按融合顺序排列", warn: false },
+  rerank_failed: { text: "重排服务出错了，已退回融合顺序", warn: true },
+  chapter_layer: { text: "章节摘要还不够，这次直接全文检索", warn: false },
+  no_progress: { text: "这本书还没读，按最开头算（防剧透）", warn: false },
+  no_candidate: { text: "这个范围里没有可用段落", warn: false },
+  book_route: { text: "没判断出该查哪本书", warn: false },
+  empty_query: { text: "问题是空的", warn: false },
+  llm: { text: "没配对话模型，只能把原文列给你", warn: true },
+  llm_stream_failed: { text: "生成中断了，已保留写出来的部分", warn: true },
+};
+
+const degradedLines = computed(() =>
+  degraded.value.map((code) => DEGRADED_TEXT[code] ?? { text: code, warn: false }),
+);
+
 async function ensureChat() {
-  const existing = await chatApi.list(props.bookId);
+  const existing = hasBook.value
+    ? await chatApi.list({ bookId: props.bookId ?? undefined })
+    : await chatApi.list({ globalOnly: true });
   if (existing.length) {
     chat.value = existing[0];
   } else {
-    chat.value = await chatApi.create({ book_id: props.bookId, mode: "companion", title: "陪读" });
+    chat.value = await chatApi.create(
+      hasBook.value
+        ? { book_id: props.bookId ?? undefined, mode: "companion", title: "陪读" }
+        : { book_id: null, mode: "global", title: "全局对话" },
+    );
   }
   await reload();
 }
@@ -75,11 +103,14 @@ async function scrollToEnd() {
   listRef.value?.scrollTo({ top: listRef.value.scrollHeight, behavior: "smooth" });
 }
 
-async function toggleMode() {
-  if (!chat.value) return;
-  const next = mode.value === "companion" ? "analysis" : "companion";
+async function setMode(next: "companion" | "global") {
+  if (!chat.value || mode.value === next) return;
+  if (next === "companion" && !hasBook.value) {
+    ElMessage.info("陪读模式要先打开一本书");
+    return;
+  }
   chat.value = await chatApi.patch(chat.value.id, { mode: next });
-  ElMessage.success(next === "companion" ? "已切换：陪读（只看读到的部分）" : "已切换：分析（可看全书）");
+  scopeText.value = "";
 }
 
 async function send() {
@@ -109,9 +140,9 @@ async function send() {
 
   try {
     await chatApi.ask(chat.value.id, text, {
-      onStep: (step) => steps.value = [...steps.value, step],
+      onStep: (step) => (steps.value = [...steps.value, step]),
       onRetrieval: (meta) => {
-        chapterLimit.value = meta.chapter_limit_text;
+        scopeText.value = meta.chapter_limit_text;
         degraded.value = meta.degraded;
         void scrollToEnd();
       },
@@ -154,69 +185,110 @@ watch(
 </script>
 
 <template>
-  <el-drawer v-model="visible" size="400px" :with-header="false" :destroy-on-close="false">
+  <el-drawer v-model="visible" size="420px" :with-header="false">
     <div class="chat">
       <header class="chat-head">
         <div>
-          <b>问这本书</b>
-          <span class="chat-mode" :class="mode === 'companion' ? 'safe' : 'open'" @click="toggleMode">
-            {{ mode === "companion" ? "陪读 · 只看读到的部分" : "分析 · 可看全书" }}
-          </span>
+          <b>对话</b>
+          <span class="chat-mode-tag">{{ mode === "global" ? "全局模式" : "陪读模式" }}</span>
         </div>
         <button class="ghost" @click="emit('close')">收起</button>
       </header>
 
       <p v-if="!llmReady" class="chat-degraded">
-        未配置对话模型：只能把检索到的原文列给你，不会编答案。到「模型供应商」配一个即可。
+        还没配对话模型，只能把检索到的原文列给你。去「模型供应商」配一个就能正常聊天了。
       </p>
 
       <ol ref="listRef" class="chat-list">
-        <li v-for="item in messages" :key="item.id" :class="['msg', item.role]">
-          <p class="msg-text">{{ item.content }}</p>
-          <div v-if="(item.citations ?? []).length" class="msg-cites">
-            <button
-              v-for="citation in item.citations ?? []"
-              :key="citation.chunk_id"
-              class="cite"
-              :title="citation.quote"
-              @click="emit('cite', citation)"
-            >
-              [{{ citation.n }}] 第 {{ citation.chapter_idx + 1 }} 章
-            </button>
+        <li
+          v-for="item in messages"
+          :key="item.id"
+          :class="['bubble-row', item.role === 'user' ? 'from-user' : 'from-ai']"
+        >
+          <span v-if="item.role === 'assistant'" class="avatar">书</span>
+          <div class="bubble">
+            <p class="bubble-text">{{ item.content }}</p>
+            <div v-if="(item.citations ?? []).length" class="bubble-cites">
+              <button
+                v-for="citation in item.citations ?? []"
+                :key="citation.chunk_id"
+                class="cite"
+                :title="citation.quote"
+                @click="emit('cite', citation)"
+              >
+                <!-- 全局模式下必须带书名：不然「[2] 第 40 章」看不出是哪本书 -->
+                [{{ citation.n }}]
+                <template v-if="mode === 'global' && citation.book_title">
+                  《{{ citation.book_title }}》第 {{ citation.chapter_idx + 1 }} 章
+                </template>
+                <template v-else>第 {{ citation.chapter_idx + 1 }} 章</template>
+              </button>
+            </div>
+          </div>
+          <span v-if="item.role === 'user'" class="avatar me">我</span>
+        </li>
+
+        <li v-if="streaming" class="bubble-row from-ai">
+          <span class="avatar">书</span>
+          <div class="bubble">
+            <p class="bubble-text">{{ liveText || "…" }}</p>
           </div>
         </li>
-
-        <li v-if="streaming" class="msg assistant">
-          <p class="msg-text">{{ liveText || "…" }}</p>
-        </li>
       </ol>
 
-      <div class="chat-steps">
-        <button class="ghost" @click="showSteps = !showSteps">
-          {{ showSteps ? "收起执行过程" : `执行过程（${steps.length} 步）` }}
-        </button>
-        <span v-if="chapterLimit" class="chat-limit">范围：{{ chapterLimit }}</span>
-        <span v-if="degraded.length" class="chat-limit warn">降级：{{ degraded.join("、") }}</span>
-      </div>
-      <ol v-if="showSteps" class="step-list">
-        <li v-for="(step, index) in steps" :key="index" :class="step.status">
-          <span class="step-mark">{{ mark(step.status) }}</span>
-          <span class="step-label">{{ step.label }}</span>
-          <span class="step-ms">{{ step.elapsed_ms }}ms</span>
-          <em>{{ step.detail }}</em>
-        </li>
-      </ol>
+      <div class="chat-foot">
+        <div class="chat-meta">
+          <button class="ghost tiny" @click="showSteps = !showSteps">
+            {{ showSteps ? "收起执行过程" : `执行过程（${steps.length} 步）` }}
+          </button>
+          <span v-if="scopeText" class="chat-scope">范围：{{ scopeText }}</span>
+        </div>
 
-      <div class="chat-input">
-        <textarea
-          v-model="question"
-          rows="2"
-          placeholder="问情节、问人物、问「刚才那段什么意思」…（Enter 发送，Shift+Enter 换行）"
-          @keydown="onKeydown"
-        />
-        <button class="primary" :disabled="streaming || !question.trim()" @click="send">
-          {{ streaming ? "回答中…" : "发送" }}
-        </button>
+        <ul v-if="degradedLines.length" class="chat-notes">
+          <li v-for="line in degradedLines" :key="line.text" :class="{ warn: line.warn }">
+            {{ line.text }}
+          </li>
+        </ul>
+
+        <ol v-if="showSteps" class="step-list">
+          <li v-for="(step, index) in steps" :key="index" :class="step.status">
+            <span class="step-mark">{{ mark(step.status) }}</span>
+            <span class="step-label">{{ step.label }}</span>
+            <span class="step-ms">{{ step.elapsed_ms }}ms</span>
+            <em>{{ step.detail }}</em>
+          </li>
+        </ol>
+
+        <div class="chat-input">
+          <textarea
+            v-model="question"
+            rows="2"
+            placeholder="问情节、问人物、问「刚才那段什么意思」…（Enter 发送）"
+            @keydown="onKeydown"
+          />
+          <div class="chat-send">
+            <div class="mode-switch">
+              <button
+                :class="{ on: mode === 'companion' }"
+                :disabled="!hasBook"
+                :title="hasBook ? '只看这本书、只到你读到的地方' : '先打开一本书才能用陪读模式'"
+                @click="setMode('companion')"
+              >
+                陪读
+              </button>
+              <button
+                :class="{ on: mode === 'global' }"
+                title="在所有书里找答案，不限章号"
+                @click="setMode('global')"
+              >
+                全局
+              </button>
+            </div>
+            <button class="primary" :disabled="streaming || !question.trim()" @click="send">
+              {{ streaming ? "回答中…" : "发送" }}
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   </el-drawer>

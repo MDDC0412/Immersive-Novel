@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, field_serializer
 
 from app.schemas.retrieval import StepOut
 
-ChatMode = Literal["companion", "analysis"]
+ChatMode = Literal["companion", "analysis", "global"]
 MemMode = Literal["recent", "tokens"]
 
 

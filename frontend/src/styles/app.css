@@ -373,8 +373,7 @@ button:disabled {
   opacity: 0.35;
   cursor: not-allowed;
 }
-.pager button:not(:disabled):hover {
-  border-color: var(--accent);
+.pager button:not(:disabled):hover {  border-color: var(--accent);
   color: var(--accent);
 }
 
@@ -1624,4 +1623,30 @@ button:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* =============== 插图背景：钩子出现时淡化悬浮 UI =============== */
+/* 只在图片当背景的那段时间里把顶栏和播放条压暗；鼠标移上去恢复，保持可操作 */
+.reader-head,
+.player {
+  transition: opacity var(--dur-mid) var(--ease-out);
+}
+.reader.scene-active .reader-head,
+.reader.scene-active .player {
+  opacity: 0.32;
+}
+.reader.scene-active .reader-head:hover,
+.reader.scene-active .player:hover {
+  opacity: 1;
+}
+/* 「仅图片背景」：平时把 UI 全部淡出，只留图片与正文；鼠标移到屏幕上方/下方再唤回 */
+.reader.image-only .reader-head,
+.reader.image-only .player {
+  opacity: 0;
+}
+.reader.image-only .reader-head:hover,
+.reader.image-only .player:hover,
+.reader.image-only .reader-head:focus-within,
+.reader.image-only .player:focus-within {
+  opacity: 1;
 }

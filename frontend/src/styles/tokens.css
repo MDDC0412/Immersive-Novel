@@ -70,16 +70,22 @@
   --glass: rgba(242, 236, 225, 0.72);
   --shadow: 0 -14px 30px -22px rgba(90, 70, 45, 0.5);
 
-  --scene-opacity: 0.11;
-  --scene-blend: multiply;
-  --scene-scrim: none;
+  /* 插图层：钩子出现时铺满，用「纸色蒙版」压住图，保证深色正文仍看得清 */
+  --scene-opacity: 1;
+  --scene-blend: normal;
+  --scene-scrim: linear-gradient(
+    180deg,
+    rgba(242, 236, 225, 0.86) 0%,
+    rgba(242, 236, 225, 0.72) 42%,
+    rgba(242, 236, 225, 0.86) 100%
+  );
   --font-body: var(--font-serif);
   --fs-body: var(--fs-body-read);
   --lh-body: var(--lh-body-read);
   --measure: var(--measure-read);
 }
 
-/* ============ 播放态：银幕 ============ */
+/* ============ 黑夜态（原「播放皮肤」，2026-12-01 更名为白天/黑夜） ============ */
 [data-skin="play"] {
   --bg: #07080a;
   --bg-2: #12151a;

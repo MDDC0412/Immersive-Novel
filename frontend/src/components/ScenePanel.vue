@@ -22,12 +22,14 @@ const props = defineProps<{
   provider: ImageProvider | null;
   loading: boolean;
   bgEnabled: boolean;
+  imageOnly: boolean;
 }>();
 
 const emit = defineEmits<{
   close: [];
   refresh: [];
   "toggle-bg": [];
+  "toggle-image-only": [];
 }>();
 const router = useRouter();
 
@@ -189,9 +191,20 @@ async function exportZip() {
         第 {{ chapterIdx + 1 }} 章《{{ chapterTitle }}》有 {{ scenes.length }} 个场景
       </p>
       <div class="row-between bg-row">
-        <span class="muted small">阅读时的插图背景</span>
+        <span class="muted small">钩子出现时用插图当背景（正文主题不变）</span>
         <button class="ghost-btn" :class="{ on: bgEnabled }" @click="emit('toggle-bg')">
-          {{ bgEnabled ? "显示中" : "已隐藏" }}
+          {{ bgEnabled ? "已开启" : "已关闭" }}
+        </button>
+      </div>
+      <div class="row-between bg-row">
+        <span class="muted small">仅图片背景：一直保留，直到下一个钩子换图</span>
+        <button
+          class="ghost-btn"
+          :class="{ on: imageOnly }"
+          :disabled="!bgEnabled"
+          @click="emit('toggle-image-only')"
+        >
+          {{ imageOnly ? "已开启" : "已关闭" }}
         </button>
       </div>
     </section>

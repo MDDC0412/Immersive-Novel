@@ -5,15 +5,23 @@ import type { SceneOut } from "@/api/images";
 import { useActiveScene } from "@/composables/useActiveScene";
 
 /**
- * 插图背景层（设计 §8.2）：固定铺满、object-fit: cover、带蒙版，永不内联进正文。
+ * 插图背景层（设计 §8.2）。
  *
- * 两个 <img> 交替淡入：换场景时不出现空窗，也不会因为新图没加载完就闪黑。
- * 目标图没就绪时保持上一张——「宁可不换，也不黑屏」。
+ * 规则（2026-12-01 按用户口径调整）：
+ * - 「钩子」= 当前可视段落落在某个场景的 [seg_start, seg_end] 区间里；
+ *   钩子出现时图片直接当背景，钩子结束后回到正常背景。
+ * - 「仅图片背景」打开后，图片一直留着（用最近一个已触发的场景），
+ *   直到下一个钩子换了新图；新图没就绪时保持上一张，不闪黑。
+ * - 图片不跟白天/黑夜主题联动：主题只决定蒙版颜色，正文照旧用当前主题。
+ * - 不做任何放大/推拉动画（用户明确不要）。
  */
 const props = defineProps<{
   scenes: SceneOut[];
   enabled: boolean;
+  imageOnly: boolean;
 }>();
+
+const emit = defineEmits<{ active: [visible: boolean] }>();
 
 const { activeSeg } = useActiveScene();
 
@@ -22,17 +30,32 @@ const top = ref(0);
 const currentId = ref<number | null>(null);
 const hasImage = computed(() => layers.value[0] !== "" || layers.value[1] !== "");
 
-/** 当前段落落在哪个场景里；段落号小于第一个场景时算第一幕。 */
-const activeScene = computed<SceneOut | null>(() => {
-  const list = props.scenes;
-  if (!list.length) return null;
+/** 已经开始的最近一幕；还没进入第一幕时为 null。 */
+const started = computed<SceneOut | null>(() => {
+  if (!props.enabled || !props.scenes.length) return null;
   let hit: SceneOut | null = null;
-  for (const scene of list) {
+  for (const scene of props.scenes) {
     if (scene.seg_start <= activeSeg.value) hit = scene;
     else break;
   }
-  return hit ?? list[0];
+  return hit;
 });
+
+/** 当前段落是否还在这一幕的区间里（离开 = 钩子结束）。 */
+const inHook = computed(() => {
+  const scene = started.value;
+  if (scene === null) return false;
+  return activeSeg.value <= scene.seg_end;
+});
+
+/** 该不该显示图：正常模式只在钩子内；仅图片背景模式一直保留。 */
+const shown = computed(() => {
+  if (!props.enabled) return false;
+  return props.imageOnly ? started.value !== null : inHook.value;
+});
+
+/** 钩子/保留模式下要展示的那一幕。 */
+const target = computed<SceneOut | null>(() => (shown.value ? started.value : null));
 
 function preload(url: string): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -43,9 +66,9 @@ function preload(url: string): Promise<void> {
   });
 }
 
-async function show(scene: SceneOut | null) {
+async function swap(scene: SceneOut | null) {
   const url = scene?.image_url;
-  if (!props.enabled || !url || scene === null || scene.id === currentId.value) return;
+  if (!url || scene === null || scene.id === currentId.value) return;
   try {
     await preload(url);
   } catch {
@@ -53,7 +76,6 @@ async function show(scene: SceneOut | null) {
   }
   const next = top.value === 0 ? 1 : 0;
   layers.value[next] = url;
-  // 等一帧：新层得先挂到 DOM 上，opacity 过渡才看得见
   requestAnimationFrame(() => {
     top.value = next;
     currentId.value = scene.id;
@@ -61,17 +83,21 @@ async function show(scene: SceneOut | null) {
 }
 
 watch(
-  () => [activeScene.value?.id, activeScene.value?.image_url, props.enabled] as const,
-  () => {
-    if (!props.enabled) return;
-    void show(activeScene.value);
-  },
+  () => [target.value?.id, target.value?.image_url, props.enabled, props.imageOnly] as const,
+  () => void swap(target.value),
   { immediate: true },
 );
+
+// 交给阅读器决定「淡化 UI」的时机
+watch(shown, (value) => emit("active", value), { immediate: true });
 </script>
 
 <template>
-  <div class="scene-layer" :class="{ empty: !hasImage }" aria-hidden="true">
+  <div
+    class="scene-layer"
+    :class="{ on: shown, empty: !hasImage, only: imageOnly }"
+    aria-hidden="true"
+  >
     <img
       v-for="(src, index) in layers"
       :key="index"
@@ -96,7 +122,11 @@ watch(
   pointer-events: none;
   background: var(--bg);
   mix-blend-mode: var(--scene-blend);
+  opacity: 0;
   transition: opacity var(--dur-slow) var(--ease-out);
+}
+.scene-layer.on {
+  opacity: 1;
 }
 .scene-layer.empty {
   background: transparent;
@@ -115,14 +145,12 @@ watch(
   object-fit: cover;
   opacity: 0;
   transition: opacity var(--dur-slow) var(--ease-out);
-  filter: saturate(0.92) contrast(1.02);
+  filter: saturate(0.94) contrast(1.02);
   user-select: none;
+  /* 不要任何放大/推拉：图片静止铺满即可 */
 }
 .shot.show {
   opacity: var(--scene-opacity);
-}
-:global([data-skin="play"]) .shot.show {
-  animation: kenburns 26s var(--ease-out) both;
 }
 
 .scrim {
@@ -130,14 +158,5 @@ watch(
   inset: 0;
   background: var(--scene-scrim);
   pointer-events: none;
-}
-
-@keyframes kenburns {
-  from {
-    transform: scale(1.02) translate3d(0, 0, 0);
-  }
-  to {
-    transform: scale(1.08) translate3d(0, -1.2%, 0);
-  }
 }
 </style>

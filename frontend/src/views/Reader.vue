@@ -34,6 +34,10 @@ const scenes = ref<SceneOut[]>([]);
 const sceneProvider = ref<ImageProvider | null>(null);
 const imageStatus = ref<ImageStatus | null>(null);
 const bgEnabled = ref(localStorage.getItem("novel:scene-bg") !== "0");
+/** 「仅图片背景」：图片一直留着，直到下一个钩子换图。 */
+const imageOnly = ref(localStorage.getItem("novel:image-only") === "1");
+/** 当前是否处在「钩子」里（场景区间内），用来决定是否淡化悬浮 UI。 */
+const sceneActive = ref(false);
 const skin = ref<"read" | "play">("read");
 const fontSize = ref(19);
 const loading = ref(false);
@@ -100,6 +104,11 @@ watch(
 function toggleBackground() {
   bgEnabled.value = !bgEnabled.value;
   localStorage.setItem("novel:scene-bg", bgEnabled.value ? "1" : "0");
+}
+
+function toggleImageOnly() {
+  imageOnly.value = !imageOnly.value;
+  localStorage.setItem("novel:image-only", imageOnly.value ? "1" : "0");
 }
 
 /** 点引用角标：跳到那一段并闪一下，让「答案出自哪里」看得见。 */
@@ -268,8 +277,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="reader">
-    <SceneBackground :scenes="scenes" :enabled="bgEnabled" />
+  <div class="reader" :class="{ 'scene-active': sceneActive, 'image-only': imageOnly }">
+    <SceneBackground
+      :scenes="scenes"
+      :enabled="bgEnabled"
+      :image-only="imageOnly"
+      @active="sceneActive = $event"
+    />
 
     <header class="reader-head">
       <button class="ghost" @click="router.push({ name: 'shelf' })">← 书架</button>
@@ -281,12 +295,15 @@ onBeforeUnmount(() => {
         <ChapterNav compact :can-prev="canPrev" :can-next="canNext" @prev="go(-1)" @next="go(1)" />
         <button class="ghost" @click="tocOpen = true">目录</button>
         <button class="ghost" @click="scenesOpen = true">场景</button>
+        <button class="ghost" :class="{ on: imageOnly }" @click="toggleImageOnly">
+          仅图片背景
+        </button>
         <button class="ghost" @click="chatOpen = true">书灵</button>
         <button class="ghost" @click="bumpFont">
           A{{ fontSize > 19 ? "＋" : "" }}
         </button>
         <button class="ghost" :class="{ on: skin === 'play' }" @click="toggleSkin">
-          {{ skin === "read" ? "播放皮肤" : "阅读皮肤" }}
+          {{ skin === "read" ? "黑夜" : "白天" }}
         </button>
       </div>
     </header>
@@ -405,7 +422,9 @@ onBeforeUnmount(() => {
         :provider="sceneProvider"
         :loading="loading"
         :bg-enabled="bgEnabled"
+        :image-only="imageOnly"
         @toggle-bg="toggleBackground"
+        @toggle-image-only="toggleImageOnly"
         @refresh="() => current && loadScenes(current.idx)"
       />
     </el-drawer>

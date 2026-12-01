@@ -641,9 +641,9 @@ BM25 这一路很关键：倒排表本就是全库共享的（一个 token 的 p
 | POST | `/api/books/{id}/scenes/split` | 触发场景切分（入队）——**M4 未做**：场景来自 M3 摘要，不再重复切分 |
 | GET | `/api/books/{id}/chapters/{idx}/scenes` | 场景卡列表（含当前图像能力与一致性档位） |
 | PATCH | `/api/scenes/{id}` | 改文案 / 提示词 / 风格 / seed（不动已生成的图） |
-| POST | `/api/scenes/{id}/image` | 生成/重生成（按优先级入队，202） |
+| POST | `/api/scenes/{id}/image` | 生成/重生成（按优先级入队，202）；body 可带 `aspect_ratio` / `upscale` |
 | GET | `/api/scenes/{id}/image/file` | 取当前生效的那张图 |
-| POST | `/api/books/{id}/images/prefetch` | 指定范围预生成：`scope=current_next\|range\|all` + 每章下限/上限 |
+| POST | `/api/books/{id}/images/prefetch` | 指定范围预生成：`scope=current_next\|range\|all` + 每章下限/上限 + `aspect_ratio` + `upscale` |
 | GET | `/api/books/{id}/images/status` | 插图进度（pending/queued/generating/ready/failed） |
 | GET | `/api/books/{id}/images/export` | 导出 zip（含 manifest.json） |
 
@@ -785,6 +785,18 @@ M2 遗留的「进度只在前端」这条技术债到此关闭。
   不弹窗、不阻塞阅读。
 - 生图任务统一走 `kind="image"`，队列并发固定 1（`DEFAULT_KIND_LIMITS["image"] = 1`），
   与本地 TTS 共用 GPU 互斥。
+
+### 8.3 画幅与超分（M4 落地）
+
+- **画幅**由 `aspect_ratio` 决定，映射成 OpenAI 协议的 `size`：
+  `16:9 → 960x540`、`3:2 → 960x640`、`1:1 → 960x960`、`2:3 → 640x960`（MOSS 长边 960 实测值）。
+  云端服务会自己缩放，传 960 也不亏。
+- **超分**不新增协议字段：本地 MOSS 用模型名 `-up` 后缀表示「生成后超分」，
+  且 `size` 变成**目标尺寸**（如 `3840x2160`），服务内部按 1/4 生成再放大。
+  供应商能力里的 `upscale` 从模型名（存在 `-up`）推断；没有就自动退回普通模型，不报错。
+- 这两项写进 `task_jobs.payload_json`，worker 执行时读取；重画接口也接受同样的 body。
+- 生图超时单独放宽到 **600 s 且只试一次**：本地 4 步约 50 s，50 步可达 5 分钟；
+  超时重试只会让用户多等一倍（`providers/image.py::IMAGE_TIMEOUT`）。
 
 ---
 

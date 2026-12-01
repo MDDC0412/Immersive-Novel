@@ -134,19 +134,33 @@ async function save() {
 
       <label>
         模型
-        <input v-model="form.model" :list="`models-${kind}`" placeholder="模型名" />
-        <datalist :id="`models-${kind}`">
-          <option v-for="item in models" :key="item" :value="item" />
-        </datalist>
+        <input v-model="form.model" placeholder="模型名" />
       </label>
 
-      <p class="pv-hint">
+      <div class="pv-models">
         <button class="ghost" :disabled="loadingModels || !isEdit" @click="fetchModels">
-          {{ loadingModels ? "拉取中…" : "拉模型列表" }}
+          {{ loadingModels ? "拉取中…" : models.length ? `重新拉取（现有 ${models.length} 个）` : "拉取模型列表" }}
         </button>
-        <span v-if="limitsDetected === false">网关没自报能力上限，下面两项请手动填。</span>
-        <span v-else-if="limitsDetected">已自动填入识别到的作用域 / 输出上限。</span>
+        <span v-if="!isEdit" class="pv-inline-hint">先保存一次，才能向这个地址拉模型列表</span>
+      </div>
+
+      <!-- 之前用的是 <datalist>：只有打字才弹建议，点一下什么都不出，等于把可选项藏起来了 -->
+      <ul v-if="models.length" class="pv-model-list">
+        <li
+          v-for="item in models"
+          :key="item"
+          :class="{ on: item === form.model }"
+          @click="form.model = item"
+        >
+          {{ item }}
+        </li>
+      </ul>
+
+      <p v-if="models.length" class="pv-hint">共 {{ models.length }} 个，点一条即可选中。</p>
+      <p v-else-if="limitsDetected === false" class="pv-hint">
+        网关没自报能力上限，下面两项请手动填。
       </p>
+      <p v-else-if="limitsDetected" class="pv-hint">已自动填入识别到的上下文 / 输出上限。</p>
 
       <label>
         最大上下文

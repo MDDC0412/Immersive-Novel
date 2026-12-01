@@ -44,10 +44,27 @@
   line-height: 1.9;
 }
 
+/* 全局兜底：可点击的东西必须有手型光标。
+   踩过太多次「元素能点，但鼠标是箭头甚至禁止符」——与其一个个补，
+   不如在这里给按钮和显式 role=button 的元素统一兜住。 */
+button:not(:disabled),
+[role="button"],
+a {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: not-allowed;
+}
+
 .caps {
   display: flex;
   gap: var(--sp-2);
   flex-wrap: wrap;
+  /* 整块可点：点能力徽标进供应商配置页 */
+  cursor: pointer;
+}
+.caps:hover .cap {
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
 
 .cap {
@@ -768,6 +785,45 @@
   display: flex;
   gap: var(--sp-2);
   margin-top: var(--sp-2);
+}
+/* 模型候选列表：可见、可点、可滚，不用猜「打字才会弹」 */
+.pv-models {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+.pv-inline-hint {
+  font-size: 12px;
+  color: var(--fg-3);
+}
+.pv-model-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 200px;
+  overflow-y: auto;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-2) 55%, transparent);
+}
+.pv-model-list li {
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--fg-2);
+  border-bottom: 1px solid var(--hair);
+  cursor: pointer;
+}
+.pv-model-list li:last-child {
+  border-bottom: 0;
+}
+.pv-model-list li:hover {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--fg);
+}
+.pv-model-list li.on {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 .pv-actions .primary {
   padding: 8px 18px;

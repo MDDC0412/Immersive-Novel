@@ -25,6 +25,14 @@ _CHAPTER_LINE = re.compile(rf"^第\s*(?:[{_CN_NUM}\d]\s*){{1,12}}[章回节卷�
 # 「楔子 / 序章 / 尾声 / 番外」这类独立命名的章节
 _SPECIAL_LINE = re.compile(r"^(序章|楔子|引子|前言|序言|后记|尾声|终章|番外篇?|外传)\s*.*$")
 
+# 「上部 面壁者 / 中部 咒语 / 下部 黑暗森林」这类分卷标题。
+# 《三体2·黑暗森林》整部只用这三个词分卷，不认它就会把整部吞进上一章（实测 33 万字）。
+_VOLUME_LINE = re.compile(r"^(上|中|下)部(?:\s+\S.*)?$")
+
+# 「【威慑纪元12年，"审判"】」这类场景标记。中文小说里常见，
+# 《三体3·死神永生》全文即以此分节；不认它只能切出六个十万字的大章。
+_SCENE_LINE = re.compile(r"^【[^】]{1,28}】$")
+
 # Markdown 标题
 _MD_HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 
@@ -67,7 +75,12 @@ def _is_heading_line(line: str) -> bool:
         return False
     if _SENTENCE_END.search(s):
         return False
-    return bool(_CHAPTER_LINE.match(s) or _SPECIAL_LINE.match(s))
+    return bool(
+        _CHAPTER_LINE.match(s)
+        or _SPECIAL_LINE.match(s)
+        or _VOLUME_LINE.match(s)
+        or _SCENE_LINE.match(s)
+    )
 
 
 def _collect_boundaries(text: str, hint: str) -> list[tuple[str, int, SplitSource]]:
@@ -172,6 +185,13 @@ def _build(text: str, boundaries: list[tuple[str, int, SplitSource]]) -> list[Ra
         else:
             nl = body.find("\n")
             body_text = body[nl + 1 :] if nl != -1 else ""
+
+        # 只有标题、后面没正文的章节直接丢掉。
+        # 中文小说里很常见：卷标题（如「第二部」）紧跟着第一个场景标记（如「【…】」），
+        # 中间没有任何正文。留着就是一堆 0 字空章，把目录和索引都搞脏。
+        if source != "fallback" and not body_text.strip():
+            continue
+
         chapters.append(
             RawChapter(
                 idx=len(chapters),

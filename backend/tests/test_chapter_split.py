@@ -34,6 +34,42 @@ def test_standard_chinese_chapters():
     assert not chapters[0].text.startswith("第一章")
 
 
+def test_volume_markers_count_as_chapters():
+    """「上部/中部/下部」是分卷标题——《三体2》整部只有这三个词分卷。
+
+    不认它，整部 30 多万字会被吞进上一章（实测如此）。
+    """
+    text = (
+        "序章\n\n这是序章的正文内容。\n\n"
+        "上部 面壁者\n\n上部的正文。\n\n"
+        "中部 咒语\n\n中部正文。\n\n"
+        "下部 黑暗森林\n\n下部正文。"
+    )
+    titles = [c.title for c in split_chapters(text)]
+    assert "上部 面壁者" in titles
+    assert "下部 黑暗森林" in titles
+
+
+def test_scene_markers_count_as_chapters():
+    """「【时间地点】」这类场景标记也算章节边界——《三体3》全文都这样分节。"""
+    text = (
+        "第一部\n\n【公元1453年5月，魔法师之死】\n\n魔法师站在城墙上。\n\n"
+        "【危机纪元元年，生命选项】\n\n云天明坐在窗前。"
+    )
+    chapters = split_chapters(text)
+    titles = [c.title for c in chapters]
+    assert "【公元1453年5月，魔法师之死】" in titles
+    assert "【危机纪元元年，生命选项】" in titles
+
+
+def test_chapter_without_body_is_dropped():
+    """只有标题、没有正文的空章要丢掉，否则目录里会出现一堆 0 字章。"""
+    text = "第二部\n\n【某一场景】\n\n这一章有正文。\n\n【另一场景】\n\n也是有正文的。"
+    chapters = split_chapters(text)
+    assert all(c.text.strip() for c in chapters)
+    assert "第二部" not in [c.title for c in chapters]
+
+
 def test_preamble_becomes_opening_chapter():
     text = "这是一段前言，说明本书的来历与写法。\n\n" + NOVEL
     chapters = split_chapters(text)

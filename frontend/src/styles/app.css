@@ -797,11 +797,31 @@ button:disabled {
   font-size: 12px;
   color: var(--fg-3);
 }
+.pv-model-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.pv-model-filter input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-2) 60%, transparent);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+.pv-model-filter input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
 .pv-model-list {
   list-style: none;
   margin: 0;
   padding: 0;
-  max-height: 200px;
+  max-height: 240px;
   overflow-y: auto;
   border: 1px solid var(--hair);
   border-radius: var(--radius-sm);

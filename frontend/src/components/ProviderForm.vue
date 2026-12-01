@@ -35,6 +35,7 @@ const KIND_LABEL: Record<string, string> = {
 const form = ref<ProviderIn>({ kind: "llm", name: "", protocol: "openai", base_url: "", model: "" });
 const apiKey = ref("");
 const models = ref<string[]>([]);
+const modelQuery = ref("");
 const limitsDetected = ref<boolean | null>(null);
 const loadingModels = ref(false);
 const saving = ref(false);
@@ -42,12 +43,31 @@ const saving = ref(false);
 const isEdit = computed(() => props.editing !== null);
 const protocols = computed(() => PROTOCOLS[props.kind] ?? ["openai"]);
 
+/**
+ * 模型过滤：按空格分词，全部命中才算匹配（`qwen 7b` 能同时缩小到 7b 的 qwen）。
+ * 有些网关一次返回 190+ 个模型（实测 embedding 那个地址就是），不给搜索等于不能用。
+ */
+const filteredModels = computed(() => {
+  const terms = modelQuery.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return models.value;
+  return models.value.filter((name) => {
+    const lower = name.toLowerCase();
+    return terms.every((term) => lower.includes(term));
+  });
+});
+
+function pickFirstMatch() {
+  const first = filteredModels.value[0];
+  if (first) form.value.model = first;
+}
+
 watch(
   () => [props.open, props.editing, props.kind] as const,
   ([open, editing, kind]) => {
     if (!open) return;
     apiKey.value = "";
     models.value = [];
+    modelQuery.value = "";
     limitsDetected.value = null;
     form.value = editing
       ? {
@@ -145,9 +165,19 @@ async function save() {
       </div>
 
       <!-- 之前用的是 <datalist>：只有打字才弹建议，点一下什么都不出，等于把可选项藏起来了 -->
-      <ul v-if="models.length" class="pv-model-list">
+      <div v-if="models.length" class="pv-model-filter">
+        <input
+          v-model="modelQuery"
+          type="search"
+          placeholder="搜索模型名，可空格分词（回车选第一个）"
+          @keydown.enter.prevent="pickFirstMatch"
+        />
+        <span class="pv-inline-hint">匹配 {{ filteredModels.length }} / {{ models.length }}</span>
+      </div>
+
+      <ul v-if="filteredModels.length" class="pv-model-list">
         <li
-          v-for="item in models"
+          v-for="item in filteredModels"
           :key="item"
           :class="{ on: item === form.model }"
           @click="form.model = item"
@@ -156,7 +186,12 @@ async function save() {
         </li>
       </ul>
 
-      <p v-if="models.length" class="pv-hint">共 {{ models.length }} 个，点一条即可选中。</p>
+      <p v-if="models.length && !filteredModels.length" class="pv-hint">
+        没有匹配「{{ modelQuery }}」的模型，换个关键词试试。
+      </p>
+      <p v-else-if="models.length && !modelQuery.trim()" class="pv-hint">
+        共 {{ models.length }} 个，点一条即可选中；也可以用上面的搜索框缩小范围。
+      </p>
       <p v-else-if="limitsDetected === false" class="pv-hint">
         网关没自报能力上限，下面两项请手动填。
       </p>

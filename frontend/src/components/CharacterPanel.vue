@@ -334,7 +334,13 @@ onBeforeUnmount(endHold);
       </article>
     </div>
 
-    <el-dialog v-model="importOpen" title="导入角色" width="560px" class="import-dialog">
+    <el-dialog
+      v-model="importOpen"
+      title="导入角色"
+      width="640px"
+      class="import-dialog"
+      modal-class="import-overlay"
+    >
       <div class="import-head">
         <input v-model="candidateQuery" type="search" placeholder="搜索候选角色" />
         <button class="ghost" @click="toggleAll">
@@ -343,18 +349,20 @@ onBeforeUnmount(endHold);
         <span class="count">已选 {{ selected.length }} / {{ filteredCandidates.length }}</span>
       </div>
       <div class="import-list">
-        <label v-for="item in filteredCandidates" :key="item.id" class="import-item">
+        <label
+          v-for="item in filteredCandidates"
+          :key="item.id"
+          class="import-item"
+          :title="(item.aliases ?? []).join(' / ') || item.name"
+        >
           <input
             type="checkbox"
             :checked="selected.includes(item.id)"
             @change="toggleSelected(item.id)"
           />
           <span class="name">{{ item.name }}</span>
-          <span v-if="(item.aliases ?? []).length" class="muted tiny">
-            {{ (item.aliases ?? []).join(" / ") }}
-          </span>
         </label>
-        <p v-if="!filteredCandidates.length" class="muted">
+        <p v-if="!filteredCandidates.length" class="muted empty-note">
           没有可导入的候选了。候选来自入库摘要里的实体；如果还没索引，先去跑「索引 / 入库」。
         </p>
       </div>
@@ -606,17 +614,18 @@ onBeforeUnmount(endHold);
   font-variant-numeric: tabular-nums;
 }
 .import-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px var(--sp-3);
   max-height: 320px;
   overflow: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
   padding-right: 4px;
 }
 .import-item {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  min-width: 0;
   font-size: 13px;
   color: var(--fg-2);
   padding: 6px 8px;
@@ -629,9 +638,16 @@ onBeforeUnmount(endHold);
 .import-item input[type="checkbox"] {
   width: auto;
   margin: 0;
+  flex: none;
 }
 .import-item .name {
-  flex: none;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.empty-note {
+  grid-column: 1 / -1;
 }
 .import-footer {
   display: flex;

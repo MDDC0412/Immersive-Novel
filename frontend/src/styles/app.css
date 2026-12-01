@@ -1641,3 +1641,59 @@ button:disabled {
 .reader.scene-visible .player:focus-within {
   opacity: 1;
 }
+
+/* =============== 角色导入弹窗：跟随站点主题，不用 Element 默认白底 =============== */
+.import-overlay {
+  background: rgba(20, 18, 15, 0.32);
+}
+.import-dialog.el-dialog {
+  padding: 0;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  box-shadow: 0 30px 80px -40px rgba(0, 0, 0, 0.55);
+}
+.import-dialog .el-dialog__header {
+  margin: 0;
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: 1px solid var(--hair);
+}
+.import-dialog .el-dialog__title {
+  font-family: var(--font-kai);
+  font-size: 1.35rem;
+  letter-spacing: 0.14em;
+  color: var(--fg);
+}
+.import-dialog .el-dialog__headerbtn {
+  top: 16px;
+  right: 16px;
+}
+.import-dialog .el-dialog__close {
+  color: var(--fg-3);
+}
+.import-dialog .el-dialog__body {
+  padding: var(--sp-4) var(--sp-5);
+  color: var(--fg);
+}
+.import-dialog .el-dialog__footer {
+  padding: var(--sp-3) var(--sp-5) var(--sp-4);
+  border-top: 1px solid var(--hair);
+}
+.import-dialog .ghost,
+.import-dialog .primary {
+  border: 1px solid var(--hair);
+  background: none;
+  color: var(--fg-2);
+  font-size: 12px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-family: var(--font-ui);
+}
+.import-dialog .primary {
+  border-color: var(--accent-2);
+  color: var(--accent-2);
+}
+.import-dialog .ghost:hover {
+  border-color: var(--accent-2);
+  color: var(--fg);
+}

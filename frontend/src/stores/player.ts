@@ -22,6 +22,8 @@ export const usePlayerStore = defineStore("player", {
     loading: false,
     error: "",
     rate: 1,
+    /** 每播完一章 +1。界面据此决定要不要「无感」进下一章（开关由用户决定）。 */
+    finishedSeq: 0,
   }),
 
   getters: {
@@ -43,7 +45,12 @@ export const usePlayerStore = defineStore("player", {
 
   actions: {
     /** 载入某章的句子表；失败时退化为「按段落朗读」。 */
-    async load(bookId: number, chapterIdx: number, segments: Segment[]) {
+    async load(
+      bookId: number,
+      chapterIdx: number,
+      segments: Segment[],
+      options: { reset?: boolean } = {},
+    ) {
       this.stop();
       this.bookId = bookId;
       this.chapterIdx = chapterIdx;
@@ -74,6 +81,11 @@ export const usePlayerStore = defineStore("player", {
         this.loading = false;
       }
 
+      // 自动连播进下一章时从第一句开始，别接着上一回的进度，否则会很莫名其妙
+      if (options.reset) {
+        this.idx = 0;
+        return;
+      }
       const key = `novel:utt:${bookId}:${chapterIdx}`;
       const saved = Number(localStorage.getItem(key) ?? "0");
       this.idx = Number.isFinite(saved) && saved < this.total ? saved : 0;
@@ -120,7 +132,13 @@ export const usePlayerStore = defineStore("player", {
 
     next() {
       if (this.idx + 1 < this.total) this.seek(this.idx + 1);
-      else this.pause();
+      else this.finishChapter();
+    },
+
+    /** 一章播完。界面监听 finishedSeq 决定要不要自动进下一章。 */
+    finishChapter() {
+      this.pause();
+      this.finishedSeq += 1;
     },
 
     prev() {

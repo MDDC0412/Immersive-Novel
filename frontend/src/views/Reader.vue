@@ -12,7 +12,11 @@ const props = defineProps<{ bookId: number }>();
 const router = useRouter();
 const player = usePlayerStore();
 // 播放时让当前句停在中间（自己扣掉顶栏与播放条，不用 scrollIntoView）
-const { suspended: followSuspended, centerCurrent } = useAutoCenter();
+const { following, centerCurrent, toggle: toggleFollow } = useAutoCenter();
+
+const AUTO_NEXT_KEY = "novel:autonext";
+/** 一章播完自动进下一章。用户可随时关掉，选择记在本地。 */
+const autoNext = ref(localStorage.getItem(AUTO_NEXT_KEY) !== "0");
 
 const book = ref<Book | null>(null);
 const chapters = ref<ChapterSummary[]>([]);
@@ -34,7 +38,7 @@ function applySkin() {
   document.documentElement.dataset.skin = skin.value;
 }
 
-async function loadChapter(idx: number) {
+async function loadChapter(idx: number, options: { reset?: boolean } = {}) {
   loading.value = true;
   try {
     const detail = await booksApi.chapter(props.bookId, idx);
@@ -42,7 +46,7 @@ async function loadChapter(idx: number) {
     localStorage.setItem(`novel:progress:${props.bookId}`, String(idx));
     window.scrollTo({ top: 0, behavior: "smooth" });
     // 句子表在建表后即可播放；音频按需合成
-    await player.load(props.bookId, idx, detail.segments);
+    await player.load(props.bookId, idx, detail.segments, options);
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : "章节加载失败");
   } finally {
@@ -91,7 +95,8 @@ watch(
   () => player.idx,
   () => {
     player.persist();
-    if (!player.playing) return;
+    // 跟随被用户关掉时绝不抢滚动，否则正在读的段落会被拽走
+    if (!player.playing || !following.value) return;
     requestAnimationFrame(() => centerCurrent());
   },
 );
@@ -100,9 +105,33 @@ watch(
 watch(
   () => player.playing,
   (playing) => {
-    if (playing) requestAnimationFrame(() => centerCurrent());
+    if (playing && following.value) requestAnimationFrame(() => centerCurrent());
   },
 );
+
+// 一章播完：开关打开且还有下一章，就无声地接上去
+watch(
+  () => player.finishedSeq,
+  async () => {
+    if (!autoNext.value || !canNext.value || !current.value) return;
+    await loadChapter(current.value.idx + 1, { reset: true });
+    player.play();
+  },
+);
+
+function toggleAutoNext() {
+  autoNext.value = !autoNext.value;
+  localStorage.setItem(AUTO_NEXT_KEY, autoNext.value ? "1" : "0");
+}
+
+/** 句子表还没建好时按钮不该变成「禁止」光标；点了也给一句人话。 */
+function onPlayClick() {
+  if (player.total === 0) {
+    ElMessage.info(player.loading ? "句子表正在准备，稍等一下" : "这一章还没有可朗读的句子");
+    return;
+  }
+  player.toggle();
+}
 
 watch(skin, applySkin);
 
@@ -180,27 +209,35 @@ onBeforeUnmount(() => {
     </main>
 
     <footer class="player">
-      <button class="disc" :disabled="!player.total" @click="player.toggle()">
+      <button
+        class="disc"
+        :class="{ busy: player.loading }"
+        :title="player.loading ? '句子表正在准备' : player.playing ? '暂停（空格）' : '开始朗读（空格）'"
+        @click="onPlayClick"
+      >
         {{ player.playing ? "❚❚" : "▶" }}
       </button>
       <div
         class="now"
         role="button"
         tabindex="0"
-        :title="followSuspended ? '跟随已暂停，点一下回到当前句' : '回到当前句'"
+        :title="following ? '点击回到当前句' : '跟随已暂停，点一下恢复并回中'"
         @click="centerCurrent()"
         @keydown.enter="centerCurrent()"
       >
         <b>{{ chapterTitle }}</b>
         <span>
           {{ player.idx + 1 }} / {{ player.total || 0 }} 句 · {{ modeLabel }}
-          <em v-if="followSuspended" class="follow-hint">跟随已暂停</em>
+          <em v-if="!following" class="follow-hint">跟随已暂停</em>
         </span>
       </div>
       <div class="ctrl">
         <button :disabled="player.idx <= 0" @click="player.prev()">上一句</button>
         <button :disabled="player.idx + 1 >= player.total" @click="player.next()">下一句</button>
-        <select :value="player.rate" @change="player.setRate(Number(($event.target as HTMLSelectElement).value))">
+        <select
+          :value="player.rate"
+          @change="player.setRate(Number(($event.target as HTMLSelectElement).value))"
+        >
           <option :value="0.8">0.8×</option>
           <option :value="1">1.0×</option>
           <option :value="1.25">1.25×</option>
@@ -210,6 +247,22 @@ onBeforeUnmount(() => {
           <option :value="2.5">2.5×</option>
           <option :value="3">3.0×</option>
         </select>
+        <button
+          class="toggle"
+          :class="{ on: autoNext }"
+          :title="autoNext ? '一章播完自动接下一章：已开' : '一章播完自动接下一章：已关'"
+          @click="toggleAutoNext"
+        >
+          连播
+        </button>
+        <button
+          class="toggle"
+          :class="{ on: following }"
+          :title="following ? '当前句自动居中：已开' : '当前句自动居中：已暂停'"
+          @click="toggleFollow"
+        >
+          跟随
+        </button>
       </div>
       <span class="chip" :class="{ warn: player.mode !== 'edge' }">{{ modeLabel }}</span>
     </footer>

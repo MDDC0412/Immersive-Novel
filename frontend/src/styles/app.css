@@ -421,7 +421,15 @@
   border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
   background: none;
   color: var(--accent);
-  cursor: not-allowed;
+  /* 之前误写成 not-allowed，鼠标一上去就像「不能点」，其实是能点的 */
+  cursor: pointer;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+.player .disc:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.player .disc.busy {
+  opacity: 0.6;
 }
 .player .now {
   flex: 1;
@@ -490,6 +498,12 @@
 .player .ctrl button:not(:disabled):hover {
   border-color: var(--accent);
   color: var(--accent);
+}
+/* 连播 / 跟随：两个小开关，开着时点亮 */
+.player .ctrl .toggle.on {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 .player .ctrl select option {
   color: #222;

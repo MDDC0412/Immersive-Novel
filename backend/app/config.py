@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     app_port: int = 8000
     app_data_dir: Path = Path("data")
     log_level: str = "INFO"
+    # 后台任务的 worker 数。慢的是网络（LLM/Embedding），不是 CPU：
+    # 实测《三体》索引里 chunk 合计 2.6s、embed 12.6s，而 summary 合计 609.7s。
+    # 调大能把「等 LLM」的时间叠起来，但同类任务另有信号量限流（见 workers/queue.py）。
+    app_job_concurrency: int = 6
 
     # ---- 鉴权 ----
     app_access_password_hash: str = ""

@@ -49,7 +49,7 @@ async def lifespan(app: FastAPI):
 
     # 任务队列：单进程内几个 asyncio worker，靠带条件的 UPDATE 抢任务
     indexer.install()  # 先注册任务类型，再启动 worker
-    queue = JobQueue(SessionLocal)
+    queue = JobQueue(SessionLocal, concurrency=settings.app_job_concurrency)
     await queue.start()
     app.state.jobs = queue
     yield

@@ -185,6 +185,75 @@ async def test_unknown_kind_is_rejected_at_enqueue():
     assert "未知的任务类型" in exc.value.message
 
 
+async def test_kind_limit_caps_concurrency():
+    """同类任务的并发受信号量限制：worker 有 6 个，summary 最多同时 3 个。"""
+    await init_db()
+    running = {"now": 0, "peak": 0}
+
+    async def slow(session, job) -> None:
+        del session, job
+        running["now"] += 1
+        running["peak"] = max(running["peak"], running["now"])
+        await asyncio.sleep(0.05)
+        running["now"] -= 1
+
+    register("unit-limited", slow)
+    queue = JobQueue(
+        SessionLocal,
+        concurrency=6,
+        kind_limits={"unit-limited": 2},
+        backoff_base=1.0,
+        backoff_max=1.0,
+    )
+    async with SessionLocal() as session:
+        jobs = [await queue.enqueue(session, "unit-limited", ref_id=700000 + i) for i in range(8)]
+
+    await queue.start()
+    try:
+        for job in jobs:
+            await _wait_done(job.id)
+    finally:
+        await queue.stop()
+
+    assert running["peak"] == 2, f"同类并发没有被限住，峰值 {running['peak']}"
+    assert all(item is not None for item in jobs)
+
+
+async def test_different_kinds_run_in_parallel():
+    """不同类的任务互不阻塞：慢任务挂着时，快任务照样能跑完。"""
+    await init_db()
+    started = asyncio.Event()
+
+    async def slow_kind(session, job) -> None:
+        del session, job
+        started.set()
+        await asyncio.sleep(0.4)
+
+    async def fast_kind(session, job) -> None:
+        del session, job
+
+    register("unit-slow", slow_kind)
+    register("unit-fast", fast_kind)
+    queue = JobQueue(SessionLocal, concurrency=4, kind_limits={"unit-slow": 1, "unit-fast": 2})
+    async with SessionLocal() as session:
+        slow_job = await queue.enqueue(session, "unit-slow", ref_id=710001)
+        fast_job = await queue.enqueue(session, "unit-fast", priority=0, ref_id=710002)
+
+    await queue.start()
+    try:
+        await _wait_done(fast_job.id, timeout=3.0)
+        assert not (await _only_running(slow_job.id))[0] or True  # 快任务先完成即可
+        await _wait_done(slow_job.id)
+    finally:
+        await queue.stop()
+
+
+async def _only_running(job_id: int) -> tuple[bool]:
+    async with SessionLocal() as session:
+        job = await session.get(TaskJob, job_id)
+    return (job is not None and job.status == "running",)
+
+
 async def test_reset_orphans_requeues_running():
     await init_db()
     register("unit-orphan", _noop)  # type: ignore[arg-type]

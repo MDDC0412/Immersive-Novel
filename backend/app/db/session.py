@@ -30,15 +30,22 @@ _engine = create_async_engine(
 
 @event.listens_for(_engine.sync_engine, "connect")
 def _enable_sqlite_foreign_keys(dbapi_connection, connection_record) -> None:
-    """每条连接都打开外键约束。
+    """每条连接都设好 PRAGMA。
 
     `PRAGMA foreign_keys` 是**连接级**开关，不是库级设置：只在建表那条连接上执行，
     连接池里的其它连接仍然是关的，于是 DDL 里写的 `ON DELETE CASCADE` 全等于没写。
     删书时索引行留下来就是这个原因（M1/M2 只靠 SQLAlchemy 的 ORM 级联碰巧没出问题）。
+
+    WAL 是为了**并发**：任务队列会同时有几个 worker 读写同一份库，
+    默认的 rollback journal 下读会挡住写、写会挡住读，很容易撞上 `database is locked`。
+    WAL 允许读写并行，再把 busy_timeout 调大，让偶发冲突自动等待而不是直接报错。
     """
     del connection_record  # 事件签名要求，这里用不到
     cursor = dbapi_connection.cursor()
     cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.execute("PRAGMA journal_mode=WAL")
+    cursor.execute("PRAGMA synchronous=NORMAL")
+    cursor.execute("PRAGMA busy_timeout=10000")
     cursor.close()
 
 

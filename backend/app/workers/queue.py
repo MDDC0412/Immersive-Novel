@@ -31,9 +31,20 @@ Handler = Callable[[AsyncSession, TaskJob], Awaitable[None]]
 
 _handlers: dict[str, Handler] = {}
 
-DEFAULT_CONCURRENCY = 2
+DEFAULT_CONCURRENCY = 6
 BACKOFF_BASE_SECONDS = 2.0
 BACKOFF_MAX_SECONDS = 60.0
+
+# 按任务类型限流：**慢的是网络，不是 CPU**。
+# 实测《三体》全量索引里 chunk 合计 2.6s、embed 12.6s，而 summary 合计 609.7s——
+# 所以提速靠「同时挂几个 LLM 调用」，而不是「把分块改成多线程」。
+# 但也别一味加：LLM 并发太高容易被网关限流（429），embed 批量大会撞单请求 token 上限。
+DEFAULT_KIND_LIMITS: dict[str, int] = {
+    "summary": 3,  # LLM 调用：慢且贵，3 个并发足够把等待期填满
+    "book_summary": 1,
+    "embed": 6,  # 向量化：纯 IO，可以多挂几个
+    "chunk": 4,  # 分块：真正吃 CPU，与进程池 worker 数对齐，多了只会在池里排队
+}
 
 
 def register(kind: str, handler: Handler) -> None:
@@ -57,11 +68,17 @@ class JobQueue:
         concurrency: int = DEFAULT_CONCURRENCY,
         backoff_base: float = BACKOFF_BASE_SECONDS,
         backoff_max: float = BACKOFF_MAX_SECONDS,
+        kind_limits: dict[str, int] | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._concurrency = max(1, concurrency)
         self._backoff_base = backoff_base
         self._backoff_max = backoff_max
+        self._kind_limits = dict(DEFAULT_KIND_LIMITS if kind_limits is None else kind_limits)
+        # 每个类型一个信号量：worker 再多，同类任务的并发也不超过这个数
+        self._semaphores: dict[str, asyncio.Semaphore] = {
+            kind: asyncio.Semaphore(max(1, limit)) for kind, limit in self._kind_limits.items()
+        }
         self._workers: list[asyncio.Task[None]] = []
         self._stopping = asyncio.Event()
 
@@ -210,6 +227,14 @@ class JobQueue:
             )
             return 0.0
 
+        # 同类任务按信号量限流：worker 再多，summary 同时最多 3 个（免得被网关 429）
+        semaphore = self._semaphores.get(job.kind)
+        if semaphore is None:
+            return await self._invoke(job, handler)
+        async with semaphore:
+            return await self._invoke(job, handler)
+
+    async def _invoke(self, job: TaskJob, handler: Handler) -> float:
         async with self._session_factory() as session:
             row = await session.get(TaskJob, job.id)
             if row is None:

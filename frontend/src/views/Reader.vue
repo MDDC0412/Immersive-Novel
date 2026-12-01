@@ -5,6 +5,7 @@ import { ElMessage } from "element-plus";
 
 import { booksApi, type Book, type ChapterDetail, type ChapterSummary } from "@/api/books";
 import ChapterNav from "@/components/ChapterNav.vue";
+import ChapterToc from "@/components/ChapterToc.vue";
 import { useAutoCenter } from "@/composables/useAutoCenter";
 import { usePlayerStore } from "@/stores/player";
 
@@ -268,17 +269,17 @@ onBeforeUnmount(() => {
     </footer>
 
     <el-drawer v-model="tocOpen" title="目录" size="320px" direction="ltr">
-      <ul class="toc">
-        <li
-          v-for="chapter in chapters"
-          :key="chapter.id"
-          :class="{ active: chapter.idx === current?.idx }"
-          @click="loadChapter(chapter.idx), (tocOpen = false)"
-        >
-          <span class="idx">{{ chapter.idx + 1 }}</span>
-          <span class="name">{{ chapter.title }}</span>
-        </li>
-      </ul>
+      <ChapterToc
+        :chapters="chapters"
+        :current-idx="current?.idx ?? 0"
+        :open="tocOpen"
+        @select="
+          (idx) => {
+            void loadChapter(idx);
+            tocOpen = false;
+          }
+        "
+      />
     </el-drawer>
   </div>
 </template>

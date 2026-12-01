@@ -334,13 +334,13 @@ onBeforeUnmount(endHold);
       </article>
     </div>
 
-    <el-dialog v-model="importOpen" title="导入角色" width="560px">
+    <el-dialog v-model="importOpen" title="导入角色" width="560px" class="import-dialog">
       <div class="import-head">
         <input v-model="candidateQuery" type="search" placeholder="搜索候选角色" />
         <button class="ghost" @click="toggleAll">
           {{ selected.length ? "取消全选" : "全选" }}
         </button>
-        <span class="muted">已选 {{ selected.length }} / {{ filteredCandidates.length }}</span>
+        <span class="count">已选 {{ selected.length }} / {{ filteredCandidates.length }}</span>
       </div>
       <div class="import-list">
         <label v-for="item in filteredCandidates" :key="item.id" class="import-item">
@@ -349,7 +349,7 @@ onBeforeUnmount(endHold);
             :checked="selected.includes(item.id)"
             @change="toggleSelected(item.id)"
           />
-          <span>{{ item.name }}</span>
+          <span class="name">{{ item.name }}</span>
           <span v-if="(item.aliases ?? []).length" class="muted tiny">
             {{ (item.aliases ?? []).join(" / ") }}
           </span>
@@ -359,10 +359,12 @@ onBeforeUnmount(endHold);
         </p>
       </div>
       <template #footer>
-        <button class="ghost" @click="importOpen = false">取消</button>
-        <button class="primary" :disabled="importing" @click="doImport">
-          {{ importing ? "导入中…" : `导入 ${selected.length} 个` }}
-        </button>
+        <div class="import-footer">
+          <button class="ghost" @click="importOpen = false">取消</button>
+          <button class="primary" :disabled="importing" @click="doImport">
+            {{ importing ? "导入中…" : `导入 ${selected.length} 个` }}
+          </button>
+        </div>
       </template>
     </el-dialog>
   </div>
@@ -579,10 +581,29 @@ onBeforeUnmount(endHold);
   transition: width 0.05s linear;
 }
 .import-head {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto auto;
   align-items: center;
   gap: var(--sp-2);
-  margin-bottom: var(--sp-2);
+  margin-bottom: var(--sp-3);
+}
+.import-head input {
+  height: 32px;
+  padding: 0 10px;
+}
+.import-head .ghost {
+  height: 32px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+.count {
+  color: var(--fg-3);
+  font-size: 12px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 .import-list {
   max-height: 320px;
@@ -590,6 +611,7 @@ onBeforeUnmount(endHold);
   display: flex;
   flex-direction: column;
   gap: 2px;
+  padding-right: 4px;
 }
 .import-item {
   display: flex;
@@ -597,10 +619,31 @@ onBeforeUnmount(endHold);
   gap: 8px;
   font-size: 13px;
   color: var(--fg-2);
-  padding: 4px 2px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
+}
+.import-item:hover {
+  background: var(--bg-2);
 }
 .import-item input[type="checkbox"] {
   width: auto;
+  margin: 0;
+}
+.import-item .name {
+  flex: none;
+}
+.import-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+}
+.import-footer .ghost,
+.import-footer .primary {
+  height: 32px;
+  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 </style>

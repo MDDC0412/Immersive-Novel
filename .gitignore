@@ -27,6 +27,11 @@ Thumbs.db
 # 本地笔记
 *.local.md
 
+# 本地密钥文件（用户手写的明文凭据，绝不入库）
+API Key.txt
+*key*.txt
+*密钥*.txt
+
 # 代码索引工具（本地生成，不进仓库）
 .codegraph/
 

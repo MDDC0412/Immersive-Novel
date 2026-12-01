@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from app.schemas.jobs import JobProgress
+
+# 思考档位：和 providers/llm.py 的 ReasoningLevel 一一对应。
+# 结构化抽取默认 disabled（实测耗时砍半）；思考型模型压不到 0，界面上要如实提示。
+ReasoningLevel = Literal["disabled", "default", "low", "high", "max"]
 
 
 class IndexRequest(BaseModel):
@@ -14,6 +20,8 @@ class IndexRequest(BaseModel):
     chapter_to: int | None = Field(default=None, ge=0)
     # None = 有 LLM 就做摘要；False = 只做分块与向量化（省钱）
     with_summary: bool | None = None
+    # 摘要时的思考强度。默认 disabled（最省），用户可以调到 default/high 让它多想
+    reasoning: ReasoningLevel = "disabled"
 
 
 class IndexEnqueued(BaseModel):

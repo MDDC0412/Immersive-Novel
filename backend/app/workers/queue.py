@@ -131,8 +131,14 @@ class JobQueue:
         priority: int = 2,
         payload_json: str = "{}",
         max_attempts: int = 3,
+        force: bool = False,
     ) -> TaskJob:
-        """入队。同 kind + ref_id 已在排队/运行/完成时直接返回那条记录（幂等）。"""
+        """入队。同 kind + ref_id 已在排队/运行/完成时直接返回那条记录（幂等）。
+
+        `force=True` 用于「上一个任务虽然跑完了，但活没干完」的场景——
+        例如向量化任务完成时这一章还没分块，于是它什么也没做却标记了 done。
+        幂等应该看**活干完没有**，而不是**任务跑过没有**。
+        """
         if kind not in _handlers:
             raise AppError(
                 ErrorCode.BAD_REQUEST,
@@ -140,7 +146,7 @@ class JobQueue:
                 status_code=400,
             )
 
-        if ref_id is not None:
+        if ref_id is not None and not force:
             existing = await session.scalar(
                 select(TaskJob)
                 .where(

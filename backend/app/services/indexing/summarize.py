@@ -16,7 +16,7 @@ from typing import Any
 
 from app.core.errors import AppError, ErrorCode
 from app.providers.base import ProviderSpec
-from app.providers.llm import ChatResult, chat
+from app.providers.llm import ChatResult, ReasoningLevel, chat
 
 # 一章最多喂这么多字。超长章（三体2 有 14 万字的「章」）先截断并告警，
 # 而不是硬塞进去——上下文一爆，整章的钱都白花。
@@ -157,8 +157,13 @@ async def summarize_chapter(
     paragraphs: list[tuple[int, str]],
     *,
     max_chars: int = MAX_CHAPTER_CHARS,
+    reasoning: ReasoningLevel = "disabled",
 ) -> SummaryResult:
-    """对一章做一次结构化调用。超长章截断并在结果里标记 `truncated`。"""
+    """对一章做一次结构化调用。超长章截断并在结果里标记 `truncated`。
+
+    `reasoning`：结构化抽取默认压低思考（实测耗时砍半）；用户想让它多想一会儿可以传
+    `"default"` 或 `"high"`——但它是**混合思考**模型，压到 0 是不可能的。
+    """
     if not paragraphs:
         return SummaryResult(summary="")
 
@@ -184,8 +189,8 @@ async def summarize_chapter(
         ],
         temperature=0.2,
         max_tokens=SUMMARY_MAX_TOKENS,
-        # 结构化抽取不需要「思考」：实测能把耗时砍一半，token 也省
-        reasoning="disabled",
+        # 默认压低思考（实测耗时砍半）；用户可以在界面上改成 default / high
+        reasoning=reasoning,
     )
     parsed = parse_summary(result.text, seg_min=seg_min, seg_max=seg_max)
     parsed.tokens_in = result.tokens_in
@@ -201,6 +206,7 @@ async def summarize_book(
     chapter_summaries: list[tuple[int, str]],
     *,
     max_chars: int = 8000,
+    reasoning: ReasoningLevel = "disabled",
 ) -> tuple[str, ChatResult]:
     """书目层：把各章摘要压成一段全书梗概，供全局模式做书级路由。"""
     lines: list[str] = []
@@ -224,6 +230,6 @@ async def summarize_book(
         ],
         temperature=0.3,
         max_tokens=800,
-        reasoning="disabled",
+        reasoning=reasoning,
     )
     return result.text.strip(), result

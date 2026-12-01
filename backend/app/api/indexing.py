@@ -50,6 +50,7 @@ async def enqueue_index(
         chapter_from=payload.chapter_from,
         chapter_to=payload.chapter_to,
         with_summary=payload.with_summary,
+        reasoning=payload.reasoning,
     )
     counts = Counter(job.kind for job in jobs)
     return IndexEnqueued(enqueued=len(jobs), by_kind=dict(counts))

@@ -84,6 +84,29 @@ async def test_enqueue_is_idempotent_for_same_ref():
     assert first.id == second.id
 
 
+async def test_force_enqueue_bypasses_idempotency():
+    """幂等看的是「活干完没有」，不是「任务跑过没有」。
+
+    向量化任务可能在分块之前就被调度、空跑一次并标记 done；
+    这时必须能强制重排，否则那一章永远补不齐向量（实跑踩过）。
+    """
+    await init_db()
+    register("unit-force", _noop)  # type: ignore[arg-type]
+    queue = JobQueue(SessionLocal)
+    async with SessionLocal() as session:
+        first = await queue.enqueue(session, "unit-force", ref_id=888001)
+        await session.execute(
+            update(TaskJob).where(TaskJob.id == first.id).values(status="done")
+        )
+        await session.commit()
+
+        reused = await queue.enqueue(session, "unit-force", ref_id=888001)
+        forced = await queue.enqueue(session, "unit-force", ref_id=888001, force=True)
+
+    assert reused.id == first.id, "默认应该复用已完成的任务"
+    assert forced.id != first.id, "force 应该新建一个任务"
+
+
 async def test_claim_is_exclusive():
     """两个 worker 同时抢，只能有一个拿到（靠带条件的 UPDATE 的影响行数）。"""
     await init_db()

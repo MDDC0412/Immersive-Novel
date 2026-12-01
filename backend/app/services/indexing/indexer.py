@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 
@@ -32,6 +33,7 @@ from app.db.models import (
     TaskJob,
 )
 from app.providers import embed as embed_provider
+from app.providers.llm import ReasoningLevel
 from app.services import providers as provider_service
 from app.services.indexing.chunk import DEFAULT_TARGET_CHARS, STRATEGIES, Unit, split_chapter
 from app.services.indexing.summarize import summarize_book, summarize_chapter
@@ -52,6 +54,64 @@ EMBED_BATCH = 64
 # 一个向量化任务最多循环几批。超长章（三体2 有 14 万字、350+ 块）要跑好几批，
 # 早期版本只跑一批就标记 done，结果那几章永远补不齐向量。
 MAX_EMBED_LOOPS = 50
+
+# 允许的思考档位（和 providers/llm.py 的 ReasoningLevel 对应）
+_REASONING_LEVELS: tuple[str, ...] = ("disabled", "default", "low", "high", "max")
+
+
+def _reasoning_of(job: TaskJob) -> ReasoningLevel:
+    """从任务载荷里取思考档位；没写就用 disabled（结构化抽取的最省档）。"""
+    try:
+        payload = json.loads(job.payload_json or "{}")
+    except json.JSONDecodeError:
+        payload = {}
+    value = payload.get("reasoning") if isinstance(payload, dict) else None
+    return value if value in _REASONING_LEVELS else "disabled"  # type: ignore[return-value]
+
+
+# 等前置任务跑完的上限：并发起来之后，后置任务可能先被调度
+_WAIT_SECONDS = 5
+_WAIT_ROUNDS = 60  # 最多等 5 分钟
+
+
+async def _count_jobs(session: AsyncSession, *, book_id: int, kind: str) -> int:
+    return int(
+        await session.scalar(
+            select(func.count())
+            .select_from(TaskJob)
+            .where(
+                TaskJob.book_id == book_id,
+                TaskJob.kind == kind,
+                TaskJob.status.in_(("queued", "running")),
+            )
+        )
+        or 0
+    )
+
+
+async def _wait_for_chapter_chunks(session: AsyncSession, chapter_id: int) -> None:
+    """等这一章的分块任务跑完（最多 5 分钟）。
+
+    为什么要等：`chunk` 与 `embed` 同优先级、同时入队，6 个 worker 下**可能并行起跑**。
+    向量化先跑就会看到「0 个块」，如果直接返回，任务被标记 done 而向量一个都没建，
+    界面上一直显示 0/N —— 这就是实跑时踩到的竞态。
+    """
+    for _ in range(_WAIT_ROUNDS):
+        pending = int(
+            await session.scalar(
+                select(func.count())
+                .select_from(TaskJob)
+                .where(
+                    TaskJob.kind == KIND_CHUNK,
+                    TaskJob.ref_id == chapter_id,
+                    TaskJob.status.in_(("queued", "running")),
+                )
+            )
+            or 0
+        )
+        if not pending:
+            return
+        await asyncio.sleep(_WAIT_SECONDS)
 
 
 # --------------------------------------------------------------------------- #
@@ -134,6 +194,11 @@ async def handle_embed(session: AsyncSession, job: TaskJob) -> None:
             retryable=False,
         )
 
+    # 并发起来之后，向量化可能抢在分块前面跑（两者都是同一优先级）：
+    # 那时这一章还没有块，直接返回就等于「假装做完了」，界面上会一直显示 0/N。
+    # 所以先等分块任务跑完，再确认到底有没有块。
+    await _wait_for_chapter_chunks(session, chapter.id)
+
     missing_batches = 0
     while missing_batches < MAX_EMBED_LOOPS:
         missing = (
@@ -188,7 +253,10 @@ async def handle_summary(session: AsyncSession, job: TaskJob) -> None:
         )
     )
     result = await summarize_chapter(
-        spec, chapter.title, [(segment.idx, segment.text) for segment in segments]
+        spec,
+        chapter.title,
+        [(segment.idx, segment.text) for segment in segments],
+        reasoning=_reasoning_of(job),
     )
 
     payload = {
@@ -291,6 +359,12 @@ async def handle_book_summary(session: AsyncSession, job: TaskJob) -> None:
             ErrorCode.CAPABILITY_MISSING, "没有配置 LLM，跳过全书梗概。", retryable=False
         )
 
+    # 同样要等：梗概由「各章摘要」拼出来，摘要还在排队时直接跑必然报「没有摘要」
+    for _ in range(_WAIT_ROUNDS):
+        if not await _count_jobs(session, book_id=book.id, kind=KIND_SUMMARY):
+            break
+        await asyncio.sleep(_WAIT_SECONDS)
+
     rows = (
         await session.execute(
             select(Chapter.idx, ChapterSummary.summary)
@@ -305,7 +379,10 @@ async def handle_book_summary(session: AsyncSession, job: TaskJob) -> None:
         )
 
     summary, chat_result = await summarize_book(
-        spec, book.title, [(int(idx), text) for idx, text in rows]
+        spec,
+        book.title,
+        [(int(idx), text) for idx, text in rows],
+        reasoning=_reasoning_of(job),
     )
     book.book_summary = summary
 
@@ -340,6 +417,7 @@ async def enqueue_book_index(
     chapter_from: int = 0,
     chapter_to: int | None = None,
     with_summary: bool | None = None,
+    reasoning: ReasoningLevel = "disabled",
 ) -> list[TaskJob]:
     """为一段章节范围排入 分块 → 向量化 →（可选）摘要，最后排全书梗概。"""
     book = await session.get(Book, book_id)
@@ -349,15 +427,31 @@ async def enqueue_book_index(
     if with_summary is None:
         with_summary = (await provider_service.default_spec(session, "llm")) is not None
 
+    payload_json = json.dumps({"reasoning": reasoning}, ensure_ascii=False)
+
     statement = (
         select(Chapter.id, Chapter.idx).where(Chapter.book_id == book_id).order_by(Chapter.idx)
     )
     statement = statement.where(Chapter.idx >= chapter_from)
     if chapter_to is not None:
         statement = statement.where(Chapter.idx <= chapter_to)
+    chapter_rows = (await session.execute(statement)).all()
+
+    # 哪些章还有「没有向量的块」——判断标准是活干完没有，不是任务跑过没有
+    needs_embed = {
+        int(chapter_id)
+        for chapter_id in (
+            await session.scalars(
+                select(Chunk.chapter_id)
+                .outerjoin(ChunkVector, ChunkVector.chunk_id == Chunk.id)
+                .where(Chunk.book_id == book_id, ChunkVector.chunk_id.is_(None))
+                .distinct()
+            )
+        )
+    }
 
     jobs: list[TaskJob] = []
-    for chapter_id, idx in (await session.execute(statement)).all():
+    for chapter_id, idx in chapter_rows:
         # 指定了范围就是「用户现在要读的那几章」，给最高优先级
         priority = 0 if chapter_to is not None else 2
         del idx
@@ -368,7 +462,13 @@ async def enqueue_book_index(
         )
         jobs.append(
             await queue.enqueue(
-                session, KIND_EMBED, book_id=book_id, ref_id=int(chapter_id), priority=priority
+                session,
+                KIND_EMBED,
+                book_id=book_id,
+                ref_id=int(chapter_id),
+                priority=priority,
+                # 有缺口的章强制重排：上个向量化任务可能因为「当时还没分块」而空跑
+                force=int(chapter_id) in needs_embed,
             )
         )
         if with_summary:
@@ -379,12 +479,19 @@ async def enqueue_book_index(
                     book_id=book_id,
                     ref_id=int(chapter_id),
                     priority=priority,
+                    payload_json=payload_json,
                 )
             )
 
-    if with_summary:
+    if with_summary and not book.book_summary:
         jobs.append(
-            await queue.enqueue(session, KIND_BOOK_SUMMARY, book_id=book_id, ref_id=book_id)
+            await queue.enqueue(
+                session,
+                KIND_BOOK_SUMMARY,
+                book_id=book_id,
+                ref_id=book_id,
+                payload_json=payload_json,
+            )
         )
     return jobs
 

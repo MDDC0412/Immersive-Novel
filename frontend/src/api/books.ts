@@ -21,6 +21,8 @@ export type ProgressIn = components["schemas"]["ProgressIn"];
 export type BookDelete = components["schemas"]["BookDeleteOut"];
 export type JobCleanup = components["schemas"]["JobCleanupOut"];
 export type CoverGenerateIn = components["schemas"]["CoverGenerateIn"];
+export type SummaryImportIn = components["schemas"]["SummaryImportIn"];
+export type SummaryImportOut = components["schemas"]["SummaryImportOut"];
 
 export const booksApi = {
   list: () => getJson<Book[]>("/api/books"),
@@ -65,6 +67,12 @@ export const booksApi = {
   indexStatus: (id: number) => getJson<IndexStatus>(`/api/books/${id}/index/status`),
   startIndex: (id: number, body: IndexRequest) =>
     postJson<IndexEnqueued>(`/api/books/${id}/index`, body),
+  /** 导入外部生成好的章节梗概：不调模型、不计费。 */
+  importSummaries: (id: number, body: SummaryImportIn) =>
+    postJson<SummaryImportOut>(
+      `/api/books/${id}/summaries/import`,
+      body as unknown as Record<string, unknown>,
+    ),
   jobs: (params: { book_id?: number; kind?: string; ref_id?: number; status?: string; limit?: number }) => {
     const query = new URLSearchParams();
     if (params.book_id !== undefined) query.set("book_id", String(params.book_id));

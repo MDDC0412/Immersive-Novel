@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 
 import { booksApi, type Book, type IndexStatus, type Job } from "@/api/books";
 import { useCapabilityStore } from "@/stores/capability";
+import SummaryImport from "@/components/SummaryImport.vue";
 
 /**
  * 索引面板：入库进度 + 入队参数 + 失败重试。
@@ -35,6 +36,8 @@ const rangeFrom = ref(1);
 const rangeTo = ref(10);
 const withSummary = ref(true);
 const reasoning = ref<"disabled" | "default" | "high">("disabled");
+/** full = 梗概 + 人物 + 场景；lite = 只写梗概（输出费约省 80%） */
+const summaryMode = ref<"full" | "lite">("full");
 /** 默认只补缺失；勾上才会重做已完成的分块/向量/摘要（会再次计费）。 */
 const redo = ref(false);
 
@@ -124,6 +127,7 @@ async function start() {
       with_summary: withSummary.value && llmReady.value,
       reasoning: reasoning.value,
       force: redo.value,
+      summary_mode: summaryMode.value,
     });
     const skipped = result.skipped ?? 0;
     const suffix = skipped ? `；${skipped} 章已完成，跳过` : "";
@@ -291,6 +295,18 @@ onBeforeUnmount(() => window.clearInterval(timer));
         <em v-if="!llmReady">（未配置 LLM，只能做分块与向量）</em>
       </label>
 
+      <label v-if="withSummary" class="ip-check">
+        摘要版本
+        <select v-model="summaryMode">
+          <option value="full">完整：梗概 + 人物 + 场景</option>
+          <option value="lite">轻量：只写梗概（输出费约省 80%）</option>
+        </select>
+      </label>
+      <p v-if="withSummary" class="ip-note">
+        完整版一次调用同时产出梗概、人物/别名和场景卡；轻量版只写梗概，
+        这些章不会有新的角色卡与场景卡（已有的人物与场景不会丢）。
+      </p>
+
       <label class="ip-check">
         <input v-model="redo" type="checkbox" />
         重做已完成的部分（会再次计费）
@@ -324,6 +340,14 @@ onBeforeUnmount(() => window.clearInterval(timer));
         </button>
         <span v-if="loading" class="ip-note">读取中…</span>
       </div>
+
+      <hr />
+
+      <SummaryImport
+        :book-id="props.book.id"
+        :chapter-count="status.chapter_count"
+        @imported="refresh"
+      />
     </div>
     <p v-else class="ip-note">正在读取索引状态…</p>
   </el-drawer>

@@ -57,6 +57,8 @@ const withUpscale = ref(false);
 // 朗读
 const withTts = ref(false);
 const ttsAll = ref(false);
+// 摘要版本：轻量只写梗概，输出费约省 80%
+const summaryMode = ref<"full" | "lite">("full");
 
 const estimate = ref<Estimate | null>(null);
 const loading = ref(false);
@@ -89,6 +91,7 @@ async function refresh() {
       with_embedding: withEmbedding.value,
       with_summary: withSummary.value,
       summary_whole_book: summaryAll.value,
+      summary_mode: summaryMode.value,
       questions: questions.value,
       with_rerank: withRerank.value,
       with_images: withImages.value,
@@ -117,6 +120,7 @@ watch(
     withEmbedding,
     withSummary,
     summaryAll,
+    summaryMode,
     questions,
     withRerank,
     withImages,
@@ -185,9 +189,17 @@ watch(
               <option :value="true">全书</option>
             </select>
           </label>
+          <label class="field inline">
+            <span>摘要版本</span>
+            <select v-model="summaryMode" :disabled="!withSummary">
+              <option value="full">完整（含人物/场景）</option>
+              <option value="lite">轻量（只写梗概）</option>
+            </select>
+          </label>
         </div>
         <p class="cost-note">
           向量化按全书字数估；摘要默认只跑前 10 章，选「全书」才是逐章 LLM 调用。
+          轻量版输出按 0.5K tokens/章估，比完整版省约 80% 输出费，但不产出角色卡与场景卡。
         </p>
       </section>
 

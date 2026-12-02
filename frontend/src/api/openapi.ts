@@ -899,6 +899,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{book_id}/summaries/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Summaries
+         * @description 导入外部生成好的章节梗概（不调模型、不计费）。
+         *
+         *     `text` 里每段以「第12章」开头最稳；不带章号时按空行分段、从起始章顺序对应。
+         *     默认只补缺失，`overwrite=True` 才替换已有梗概（人物/场景增量保留）。
+         */
+        post: operations["import_summaries_api_books__book_id__summaries_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/search": {
         parameters: {
             query?: never;
@@ -2286,6 +2309,12 @@ export interface components {
              */
             with_summary: boolean;
             /**
+             * Summary Mode
+             * @default full
+             * @enum {string}
+             */
+            summary_mode: "full" | "lite";
+            /**
              * With Rerank
              * @default true
              */
@@ -2586,6 +2615,12 @@ export interface components {
              * @default false
              */
             force: boolean;
+            /**
+             * Summary Mode
+             * @default full
+             * @enum {string}
+             */
+            summary_mode: "full" | "lite";
         };
         /** IndexStatusOut */
         IndexStatusOut: {
@@ -3701,6 +3736,74 @@ export interface components {
              * @default 0
              */
             elapsed_ms: number;
+        };
+        /**
+         * SummaryImportIn
+         * @description 导入外部生成好的章节梗概（不调模型、不计费）。
+         *
+         *     `text` 每段以「第12章」开头最稳；不带章号时按空行分段，从 `chapter_from` 顺序对应。
+         *     章号是目录里的 **1 基编号**；`chapter_from` / `chapter_to` 是 0 基 idx。
+         */
+        SummaryImportIn: {
+            /** Text */
+            text: string;
+            /**
+             * Chapter From
+             * @default 0
+             */
+            chapter_from: number;
+            /** Chapter To */
+            chapter_to?: number | null;
+            /**
+             * Overwrite
+             * @default false
+             */
+            overwrite: boolean;
+            /**
+             * Refresh Book Summary
+             * @default false
+             */
+            refresh_book_summary: boolean;
+        };
+        /** SummaryImportOut */
+        SummaryImportOut: {
+            /**
+             * Parsed
+             * @default 0
+             */
+            parsed: number;
+            /**
+             * Imported
+             * @default 0
+             */
+            imported: number;
+            /**
+             * Skipped Existing
+             * @default 0
+             */
+            skipped_existing: number;
+            /**
+             * Out Of Range
+             * @default 0
+             */
+            out_of_range: number;
+            /**
+             * Unmatched
+             * @default 0
+             */
+            unmatched: number;
+            /**
+             * Chapter From
+             * @default 0
+             */
+            chapter_from: number;
+            /**
+             * Chapter To
+             * @default 0
+             */
+            chapter_to: number;
+            /** Book Summary Job Id */
+            book_summary_job_id?: number | null;
         };
         /** UsageBucket */
         UsageBucket: {
@@ -5921,6 +6024,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IndexStatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_summaries_api_books__book_id__summaries_import_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                book_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SummaryImportIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SummaryImportOut"];
                 };
             };
             /** @description Validation Error */

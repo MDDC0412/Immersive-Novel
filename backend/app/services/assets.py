@@ -352,6 +352,8 @@ async def delete_chapter_audio(session: AsyncSession, chapter_id: int) -> dict[s
 async def _referenced(session: AsyncSession) -> tuple[set[str], set[str]]:
     images: set[str] = {row for row in await session.scalars(select(ImageAsset.path))}
     images |= {row for row in await session.scalars(select(Entity.reference_path)) if row}
+    # 书籍封面也放在 images/<book>/ 下：不登记就会被「清理孤儿」当成垃圾删掉
+    images |= {row for row in await session.scalars(select(Book.cover_path)) if row}
 
     audio: set[str] = {row for row in await session.scalars(select(Utterance.audio_path)) if row}
     for column in (

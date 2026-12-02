@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile, status
+from fastapi.responses import FileResponse
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,13 +20,22 @@ from app.schemas.books import (
     ChapterDetail,
     ChapterRename,
     ChapterSummary,
+    CoverGenerateIn,
     RebuildIn,
     RebuildOut,
     SegmentOut,
 )
-from app.services import deletion, library
+from app.services import covers, deletion, library
 
 router = APIRouter(prefix="/api/books", tags=["books"])
+
+
+def _cover_url(book: Book) -> str | None:
+    """文件名里的随机串当版本号：换封面 URL 就变，浏览器不会拿旧图顶包。"""
+    if not book.cover_path:
+        return None
+    version = Path(book.cover_path).stem.split("-")[-1] or "1"
+    return f"/api/books/{book.id}/cover/file?v={version}"
 
 
 def _to_book_out(book: Book) -> BookOut:
@@ -41,6 +52,7 @@ def _to_book_out(book: Book) -> BookOut:
         chapter_count=book.chapter_count,
         status=book.status,
         warnings=warnings,
+        cover_url=_cover_url(book),
         created_at=book.created_at,
     )
 
@@ -75,6 +87,58 @@ async def list_books(session: AsyncSession = Depends(get_session)) -> list[BookO
 @router.get("/{book_id}", response_model=BookOut)
 async def get_book(book_id: int, session: AsyncSession = Depends(get_session)) -> BookOut:
     return _to_book_out(await library.get_book(session, book_id))
+
+
+# --------------------------------------------------------------------------- #
+# 封面：上传 / 生成 / 删除 / 取图
+# --------------------------------------------------------------------------- #
+@router.post("/{book_id}/cover", response_model=BookOut)
+async def upload_cover(
+    book_id: int,
+    file: UploadFile = File(..., description="PNG / JPG / WebP，≤ 8 MB"),
+    session: AsyncSession = Depends(get_session),
+) -> BookOut:
+    """上传本地图片当封面；直接替换旧封面。"""
+    book = await library.get_book(session, book_id)
+    data = await file.read()
+    updated = await covers.save_upload(session, book, data, file.content_type or "")
+    return _to_book_out(updated)
+
+
+@router.post("/{book_id}/cover/generate", response_model=BookOut)
+async def generate_cover(
+    book_id: int,
+    payload: CoverGenerateIn,
+    session: AsyncSession = Depends(get_session),
+) -> BookOut:
+    """用当前默认图像模型生成封面。
+
+    同步返回：单张图通常几秒到几十秒，本地模型首次冷启可能 1–3 分钟。
+    会走预算闸门并记一次 `image` 用量。
+    """
+    book = await library.get_book(session, book_id)
+    updated = await covers.generate(session, book, description=payload.description)
+    return _to_book_out(updated)
+
+
+@router.delete("/{book_id}/cover", response_model=BookOut)
+async def delete_cover(book_id: int, session: AsyncSession = Depends(get_session)) -> BookOut:
+    """删掉封面，卡片回到文字占位。"""
+    book = await library.get_book(session, book_id)
+    updated = await covers.remove(session, book)
+    return _to_book_out(updated)
+
+
+@router.get("/{book_id}/cover/file")
+async def cover_file(book_id: int, session: AsyncSession = Depends(get_session)) -> FileResponse:
+    """取封面图；URL 里带版本号，换封面后地址自动变。"""
+    book = await library.get_book(session, book_id)
+    target = covers.file_of(book)
+    return FileResponse(
+        target,
+        media_type=covers.media_type(target),
+        headers={"Cache-Control": "public, max-age=604800"},
+    )
 
 
 @router.delete("/{book_id}", status_code=status.HTTP_202_ACCEPTED, response_model=BookDeleteOut)

@@ -984,6 +984,21 @@ M2 遗留的「进度只在前端」这条技术债到此关闭。
 - 生图超时单独放宽到 **600 s 且只试一次**：本地 4 步约 50 s，50 步可达 5 分钟；
   超时重试只会让用户多等一倍（`providers/image.py::IMAGE_TIMEOUT`）。
 
+### 8.4 书籍封面（2026-12-02 新增）
+
+- **存储**：`data/images/<book_id>/cover-<随机>.<ext>`，`books.cover_path` 只存相对 `data/` 的路径。
+  换封面（上传或生成）会删掉同一目录下的旧 `cover-*`，不留两份；删书时 `images/<book_id>/` 整目录清掉。
+- **上传**：`POST /api/books/{id}/cover`（multipart）。按**文件头**认 PNG/JPG/WebP，不信 `content-type`；
+  上限 8 MB。先写 `.part` 再改名，中途失败不留半张图。
+- **生成**：`POST /api/books/{id}/cover/generate`（`description` 可选）。用当前默认图像模型，
+  固定竖版 `2:3 → 640x960`；提示词 = 用户描述（不填则用书名/作者）+「no text / no lettering」后缀，
+  避免模型把标题画成糊字。走 `budget.ensure_allowed`，成功后 `usage.record_image(ref_type="book")` 记账一次；
+  失败不落半成品。同步返回（本地模型冷启可能 1–3 分钟），暂不入任务队列。
+- **取图**：`GET /api/books/{id}/cover/file?v=<文件名随机串>`。版本号来自文件名，
+  换封面 URL 就变，不需要额外清浏览器缓存；`BookOut.cover_url` 为空表示没有封面（前端用首字占位）。
+- **孤儿扫描**：`books.cover_path` 计入「图片引用」，否则「清理孤儿」会把封面当垃圾删掉；
+  文件丢了会作为坏引用单独报出来。
+
 ---
 
 ## 九、视觉系统：白天 / 黑夜两套外观

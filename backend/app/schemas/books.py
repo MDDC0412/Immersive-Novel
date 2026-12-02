@@ -16,6 +16,8 @@ class BookOut(BaseModel):
     chapter_count: int
     status: str
     warnings: list[str] = Field(default_factory=list)
+    # 封面地址带版本号（文件名里的随机串），换封面后 URL 自动变，不用清浏览器缓存
+    cover_url: str | None = None
     created_at: datetime
 
     @field_serializer("created_at")
@@ -24,6 +26,12 @@ class BookOut(BaseModel):
         if value.tzinfo is None:
             value = value.replace(tzinfo=UTC)
         return value.isoformat()
+
+
+class CoverGenerateIn(BaseModel):
+    """生成封面：描述可选，不填就用书名/作者兜底。"""
+
+    description: str = Field(default="", max_length=600)
 
 
 class ChapterSummary(BaseModel):

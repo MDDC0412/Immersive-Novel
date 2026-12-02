@@ -77,6 +77,8 @@ class Book(Base):
     book_summary_dim: Mapped[int] = mapped_column(Integer, default=0)
     tags_json: Mapped[str] = mapped_column(Text, default="[]")
     chunk_strategy: Mapped[str] = mapped_column(String(16), default="recursive")
+    # 封面：相对 data/ 的路径（data/images/<book_id>/cover-*.png）；空 = 用文字占位
+    cover_path: Mapped[str] = mapped_column(String(300), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     chapters: Mapped[list[Chapter]] = relationship(

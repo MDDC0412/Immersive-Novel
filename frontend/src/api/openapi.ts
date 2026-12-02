@@ -116,6 +116,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assets/audio/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Audio Summary
+         * @description 按书 → 章汇总音频，产出物界面先看分组再展开。
+         */
+        get: operations["audio_summary_api_assets_audio_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assets/images/{asset_id}/file": {
         parameters: {
             query?: never;
@@ -215,6 +235,26 @@ export interface paths {
         put?: never;
         /** Delete Orphans */
         post: operations["delete_orphans_api_assets_orphans_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{book_id}/speech/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Speech Stats
+         * @description 每章朗读就绪情况（当前音色已合成句数 / 总句数），目录用它加粗。
+         */
+        get: operations["speech_stats_api_books__book_id__speech_stats_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1382,6 +1422,16 @@ export interface components {
             books?: components["schemas"]["BookAssetsOut"][];
             disk?: components["schemas"]["DiskOut"];
         };
+        /** AudioAssetListOut */
+        AudioAssetListOut: {
+            /** Items */
+            items?: components["schemas"]["AudioAssetOut"][];
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+        };
         /** AudioAssetOut */
         AudioAssetOut: {
             /** Id */
@@ -1433,10 +1483,65 @@ export interface components {
             /** Voice Profile Id */
             voice_profile_id?: number | null;
             /**
+             * Voice Name
+             * @default
+             */
+            voice_name: string;
+            /**
+             * Current Voice
+             * @default false
+             */
+            current_voice: boolean;
+            /**
              * Status
              * @default
              */
             status: string;
+        };
+        /**
+         * AudioChapterGroupOut
+         * @description 产出物里「一本书的一章」的音频汇总：先看分组，再展开到句子。
+         */
+        AudioChapterGroupOut: {
+            /** Book Id */
+            book_id: number;
+            /**
+             * Book Title
+             * @default
+             */
+            book_title: string;
+            /** Chapter Id */
+            chapter_id: number;
+            /**
+             * Chapter Idx
+             * @default 0
+             */
+            chapter_idx: number;
+            /**
+             * Chapter Title
+             * @default
+             */
+            chapter_title: string;
+            /**
+             * Sentences
+             * @default 0
+             */
+            sentences: number;
+            /**
+             * Audio
+             * @default 0
+             */
+            audio: number;
+            /**
+             * Ready
+             * @default 0
+             */
+            ready: number;
+            /**
+             * Bytes
+             * @default 0
+             */
+            bytes: number;
         };
         /** AuthInfo */
         AuthInfo: {
@@ -1777,6 +1882,24 @@ export interface components {
             voice: string;
             /** Utterances */
             utterances: components["schemas"]["UtteranceOut"][];
+        };
+        /**
+         * ChapterSpeechStats
+         * @description 某章朗读就绪情况：目录据此把已预生成的章节加粗。
+         */
+        ChapterSpeechStats: {
+            /** Chapter Id */
+            chapter_id: number;
+            /**
+             * Ready
+             * @default 0
+             */
+            ready: number;
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
         };
         /** ChapterSummary */
         ChapterSummary: {
@@ -2179,6 +2302,16 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** ImageAssetListOut */
+        ImageAssetListOut: {
+            /** Items */
+            items?: components["schemas"]["ImageAssetOut"][];
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
         };
         /** ImageAssetOut */
         ImageAssetOut: {
@@ -3410,6 +3543,11 @@ export interface components {
              */
             enqueued: number;
             /**
+             * Skipped
+             * @default 0
+             */
+            skipped: number;
+            /**
              * Chapters
              * @default 0
              */
@@ -4091,6 +4229,9 @@ export interface operations {
         parameters: {
             query?: {
                 book_id?: number | null;
+                /** @description 只看当前生效的图 */
+                only_current?: boolean;
+                offset?: number;
                 limit?: number;
             };
             header?: never;
@@ -4105,7 +4246,38 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ImageAssetOut"][];
+                    "application/json": components["schemas"]["ImageAssetListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    audio_summary_api_assets_audio_summary_get: {
+        parameters: {
+            query?: {
+                book_id?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AudioChapterGroupOut"][];
                 };
             };
             /** @description Validation Error */
@@ -4185,8 +4357,14 @@ export interface operations {
     };
     list_audio_api_assets_audio_get: {
         parameters: {
-            query?: {
-                book_id?: number | null;
+            query: {
+                /** @description 按章展开；先用 /audio/summary 拿分组 */
+                chapter_id: number;
+                /** @description 按句子文本搜索 */
+                keyword?: string;
+                /** @description 只看换过音色、待重合成的句子 */
+                only_stale?: boolean;
+                offset?: number;
                 limit?: number;
             };
             header?: never;
@@ -4201,7 +4379,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AudioAssetOut"][];
+                    "application/json": components["schemas"]["AudioAssetListOut"];
                 };
             };
             /** @description Validation Error */
@@ -4288,6 +4466,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeleteAssetsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    speech_stats_api_books__book_id__speech_stats_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                book_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChapterSpeechStats"][];
                 };
             };
             /** @description Validation Error */

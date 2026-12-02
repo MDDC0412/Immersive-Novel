@@ -631,7 +631,11 @@ async function onStrongConfirm() {
 async function sendPrefetch(body: SpeechPrefetchIn) {
   try {
     const result = await voicesApi.prefetch(props.bookId, body);
-    ElMessage.success(`已入队 ${result.enqueued} 章（约 ${result.chars.toLocaleString()} 字）`);
+    const skipped = result.skipped ?? 0;
+    const suffix = skipped
+      ? `；${skipped} 章当前音色已就绪，已跳过`
+      : `（约 ${result.chars.toLocaleString()} 字）`;
+    ElMessage.success(`已入队 ${result.enqueued} 章${suffix}`);
     prefetchOpen.value = false;
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : "预生成失败");
@@ -1022,12 +1026,20 @@ onBeforeUnmount(() => {
         <el-input-number v-model="speechChapter" :min="0" size="small" />
         <span>章</span>
         <button class="ghost" @click="loadSpeech">载入</button>
-        <small>改动会作废这一句已合成的音频，下次播放重合成。</small>
+        <small>加粗 = 当前音色已合成；改动会作废这一句的音频，下次播放重合成。</small>
       </div>
       <div v-loading="speechLoading" class="vp-speech">
-        <div v-for="row in (speech?.utterances ?? []).slice(0, 200)" :key="row.id" class="vp-row">
+        <div
+          v-for="row in (speech?.utterances ?? []).slice(0, 200)"
+          :key="row.id"
+          class="vp-row"
+          :class="{ ready: row.ready }"
+        >
           <span class="vp-row-kind" :class="row.kind">{{ row.kind === "dialogue" ? "对白" : "旁白" }}</span>
           <span class="vp-row-text">{{ row.text }}</span>
+          <span v-if="row.ready" class="vp-row-ready" title="当前音色已合成，播放这句不用等">
+            已合成
+          </span>
           <el-select
             :model-value="row.speaker_id ?? undefined"
             size="small"
@@ -1316,6 +1328,20 @@ onBeforeUnmount(() => {
   font-size: 0.86rem;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 已用当前音色合成好的句子：加粗 + 小标，扫一眼就知道哪句不用等 */
+.vp-row.ready .vp-row-text {
+  font-weight: 600;
+}
+.vp-row-ready {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--accent-2);
+  border-radius: var(--radius-pill);
+  color: var(--accent-2);
+  font-size: var(--fs-micro);
   white-space: nowrap;
 }
 

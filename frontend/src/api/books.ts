@@ -9,6 +9,7 @@ export type Segment = components["schemas"]["SegmentOut"];
 export type Capability = components["schemas"]["CapabilityOut"];
 export type Utterance = components["schemas"]["UtteranceOut"];
 export type ChapterSpeech = components["schemas"]["ChapterSpeech"];
+export type ChapterSpeechStats = components["schemas"]["ChapterSpeechStats"];
 export type IndexStatus = components["schemas"]["IndexStatusOut"];
 export type IndexRequest = components["schemas"]["IndexRequest"];
 export type IndexEnqueued = components["schemas"]["IndexEnqueued"];
@@ -36,6 +37,9 @@ export const booksApi = {
   capability: () => getJson<Capability>("/api/capability"),
   prepareSpeech: (id: number, idx: number) =>
     request<ChapterSpeech>(`/api/books/${id}/chapters/${idx}/speech`, { method: "POST" }),
+  /** 每章「当前音色已合成句数 / 总句数」，目录用它加粗已预生成的章节。 */
+  speechStats: (id: number) =>
+    getJson<ChapterSpeechStats[]>(`/api/books/${id}/speech/stats`),
 
   // ---- 阅读进度 ----
   progress: (id: number) => getJson<Progress>(`/api/books/${id}/progress`),

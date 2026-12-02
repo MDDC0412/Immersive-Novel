@@ -40,6 +40,23 @@ const book = ref<Book | null>(null);
 const chapters = ref<ChapterSummary[]>([]);
 const current = ref<ChapterDetail | null>(null);
 const tocOpen = ref(false);
+/** 章节 id → 朗读就绪情况；打开目录时现取，用来把已预生成的章加粗。 */
+const audioStats = ref<Record<number, { ready: number; total: number }>>({});
+
+async function loadAudioStats() {
+  try {
+    const rows = await booksApi.speechStats(props.bookId);
+    audioStats.value = Object.fromEntries(
+      rows.map((row) => [row.chapter_id, { ready: row.ready, total: row.total }]),
+    );
+  } catch {
+    // 目录加粗是锦上添花：拿不到就按普通章节显示，不打断阅读
+  }
+}
+
+watch(tocOpen, (open) => {
+  if (open) void loadAudioStats();
+});
 const chatOpen = ref(false);
 const scenesOpen = ref(false);
 const scenes = ref<SceneOut[]>([]);
@@ -285,8 +302,13 @@ async function pregenerateChapter() {
       chapter_to: chapter.idx,
       risk_ack: "",
     });
+    if (!result.enqueued) {
+      prefetching.value = false;
+      ElMessage.info("本章当前音色已经合成好了，不需要再预生成。");
+      return;
+    }
     ElMessage.success(
-      `已排入 ${result.chapters ?? result.enqueued} 章，后台合成中…可以先听，后面的句子会陆续就绪`,
+      `已排入 ${result.enqueued} 章，后台合成中…可以先听，后面的句子会陆续就绪`,
     );
     pollTts(chapter.id);
   } catch (err) {
@@ -676,6 +698,7 @@ onBeforeUnmount(() => {
         :chapters="chapters"
         :current-idx="current?.idx ?? 0"
         :open="tocOpen"
+        :audio-stats="audioStats"
         @select="
           (idx) => {
             void loadChapter(idx);

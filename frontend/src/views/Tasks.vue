@@ -15,6 +15,8 @@ const router = useRouter();
 const data = ref<JobList | null>(null);
 const loading = ref(false);
 const filter = ref<"active" | "failed" | "all">("active");
+/** 按任务类型筛选：任务一多，先按「朗读合成 / 生成插图」这类分组看。 */
+const kindFilter = ref<string>("");
 const busyId = ref<number | null>(null);
 let timer: number | undefined;
 
@@ -37,9 +39,13 @@ const STATUS_LABEL: Record<string, string> = {
   failed: "失败",
   canceled: "已取消",
 };
+const kindOptions = Object.entries(KIND_LABEL).map(([value, label]) => ({ value, label }));
 
 const items = computed(() => {
-  const list = data.value?.items ?? [];
+  let list = data.value?.items ?? [];
+  if (kindFilter.value) {
+    list = list.filter((job) => job.kind === kindFilter.value);
+  }
   if (filter.value === "all") return list;
   if (filter.value === "failed") {
     return list.filter((job) => job.status === "failed" || job.status === "canceled");
@@ -241,6 +247,20 @@ onBeforeUnmount(() => window.clearInterval(timer));
       <button class="ghost" :class="{ on: filter === 'all' }" @click="filter = 'all'">
         全部
       </button>
+      <el-select
+        v-model="kindFilter"
+        clearable
+        placeholder="全部类型"
+        size="small"
+        class="tk-kind-filter"
+      >
+        <el-option
+          v-for="item in kindOptions"
+          :key="item.value"
+          :label="item.label"
+          :value="item.value"
+        />
+      </el-select>
     </div>
 
     <div class="tk-bulk">
@@ -429,6 +449,10 @@ h1 {
 .tk-filter .on {
   border-color: var(--accent);
   color: var(--accent);
+}
+.tk-kind-filter {
+  width: 148px;
+  margin-left: auto;
 }
 
 .tk-list {

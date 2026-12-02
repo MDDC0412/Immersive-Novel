@@ -11,8 +11,18 @@ import type { ChapterSummary } from "@/api/books";
  * 2. 列表**分批懒加载**（滚到底再续 200 条），不截断、不提示「还有 N 条未列出」；
  * 3. 每次打开自动滚到当前章，不用自己找。
  */
-const props = defineProps<{ chapters: ChapterSummary[]; currentIdx: number; open: boolean }>();
+const props = defineProps<{
+  chapters: ChapterSummary[];
+  currentIdx: number;
+  open: boolean;
+  /** 章节 id → 「当前音色已合成句数 / 总句数」，用于把预生成好的章加粗。 */
+  audioStats?: Record<number, { ready: number; total: number }>;
+}>();
 const emit = defineEmits<{ select: [idx: number] }>();
+
+function audioOf(chapter: ChapterSummary): { ready: number; total: number } {
+  return props.audioStats?.[chapter.id] ?? { ready: 0, total: 0 };
+}
 
 /** 每批渲染条数：首屏够快，滚动起来也不会一直等。 */
 const BATCH = 200;
@@ -111,7 +121,21 @@ watch(
         @click="pick(chapter)"
       >
         <span class="idx">{{ chapter.idx + 1 }}</span>
-        <span class="name">{{ chapter.title }}</span>
+        <span class="name" :class="{ prefetched: audioOf(chapter).ready > 0 }">
+          {{ chapter.title }}
+        </span>
+        <span
+          v-if="audioOf(chapter).ready > 0"
+          class="toc-audio"
+          :title="`当前音色已合成 ${audioOf(chapter).ready}/${audioOf(chapter).total} 句`"
+        >
+          {{
+            audioOf(chapter).ready >= audioOf(chapter).total &&
+            audioOf(chapter).total > 0
+              ? "已预生成"
+              : `${audioOf(chapter).ready}/${audioOf(chapter).total}`
+          }}
+        </span>
       </li>
     </ul>
 

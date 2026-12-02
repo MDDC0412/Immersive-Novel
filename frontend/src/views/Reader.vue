@@ -79,8 +79,12 @@ const modeLabel = computed(() =>
       : "浏览器朗读",
 );
 
-async function loadChapter(idx: number, options: { reset?: boolean } = {}) {
+async function loadChapter(
+  idx: number,
+  options: { reset?: boolean; save?: boolean } = {},
+) {
   loading.value = true;
+  window.clearTimeout(reportTimer);
   stopTtsPoll();
   prefetching.value = false;
   ttsProgress.value = 0;
@@ -92,10 +96,18 @@ async function loadChapter(idx: number, options: { reset?: boolean } = {}) {
     window.scrollTo({ top: 0, behavior: "smooth" });
     // 句子表在建表后即可播放；音频按需合成
     await player.load(props.bookId, idx, detail.segments, options);
-    // 后端也要知道进度：陪读模式的剧透边界靠它（服务端「只进不退」，回看不会倒退）
-    void booksApi
-      .saveProgress(props.bookId, { chapter_idx: idx, utterance_idx: 0, mode: "text", audio_ms: 0 })
-      .catch(() => undefined);
+    // 打开章节不一定等于「读到」：首次恢复进度、引用跳转都不写，
+    // 只有用户明确翻章/目录跳转时才上报（save 默认 true）。
+    if (options.save !== false) {
+      void booksApi
+        .saveProgress(props.bookId, {
+          chapter_idx: idx,
+          utterance_idx: 0,
+          mode: "text",
+          audio_ms: 0,
+        })
+        .catch(() => undefined);
+    }
     // 场景卡与插图是「有更好、没有也能读」的东西：失败只清空，不打断阅读
     void loadScenes(idx);
     window.setTimeout(trackVisibleSeg, 350);
@@ -129,17 +141,44 @@ function trackVisibleSeg() {
   });
 }
 
-async function markReadHere() {
+function bookmarkPosition() {
   const chapter = current.value;
-  if (!chapter) return;
+  if (!chapter) return null;
   const seg = player.playing ? (player.current?.seg_idx ?? visibleSeg.value) : visibleSeg.value;
-  const where = `${chapter.title} · 第 ${seg + 1} 段`;
+  return { chapter, seg, where: `${chapter.title} · 第 ${seg + 1} 段` };
+}
+
+/** 真正写书签：服务端允许倒退，本地同步覆盖；先取消待触发的自动上报，避免刚改完又被写回旧章。 */
+async function writeBookmark(): Promise<boolean> {
+  const position = bookmarkPosition();
+  if (!position) return false;
+  window.clearTimeout(reportTimer);
+  try {
+    await booksApi.markProgress(props.bookId, {
+      chapter_idx: position.chapter.idx,
+      seg_id: position.seg,
+      utterance_idx: player.playing ? player.idx : 0,
+      mode: "manual",
+      audio_ms: 0,
+    });
+    localStorage.setItem(`novel:progress:${props.bookId}`, String(position.chapter.idx));
+    ElMessage.success(`已更新书签：${position.where}`);
+    return true;
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : "更新书签失败");
+    return false;
+  }
+}
+
+async function markReadHere() {
+  const position = bookmarkPosition();
+  if (!position) return;
   try {
     await ElMessageBox.confirm(
-      `把阅读进度标记为「${where}」？\n\n这会覆盖服务端进度（允许往回改），陪读模式的防剧透范围也会跟着变。`,
-      "读到这儿",
+      `把阅读进度标记为「${position.where}」？\n\n这会覆盖服务端进度（允许往回改），陪读模式的防剧透范围也会跟着变。`,
+      "更新书签",
       {
-        confirmButtonText: "标记到这里",
+        confirmButtonText: "更新书签",
         cancelButtonText: "取消",
         type: "info",
         autofocus: false,
@@ -148,19 +187,43 @@ async function markReadHere() {
   } catch {
     return;
   }
-  try {
-    await booksApi.markProgress(props.bookId, {
-      chapter_idx: chapter.idx,
-      seg_id: seg,
-      utterance_idx: player.playing ? player.idx : 0,
-      mode: "manual",
-      audio_ms: 0,
-    });
-    localStorage.setItem(`novel:progress:${props.bookId}`, String(chapter.idx));
-    ElMessage.success(`已标记：${where}`);
-  } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : "标记失败");
+  await writeBookmark();
+}
+
+/** 退出到书架前提醒一次：要不要把当前位置写成书签。 */
+async function goShelf() {
+  const position = bookmarkPosition();
+  if (!position) {
+    await router.push({ name: "shelf" });
+    return;
   }
+  try {
+    await ElMessageBox.confirm(
+      `退出前把阅读进度标记为「${position.where}」？\n\n这会覆盖服务端进度（允许往回改），陪读模式的防剧透范围也会跟着变。`,
+      "更新书签",
+      {
+        confirmButtonText: "更新并返回",
+        cancelButtonText: "直接返回",
+        distinguishCancelAndClose: true,
+        type: "info",
+        autofocus: false,
+      },
+    );
+  } catch (action) {
+    // 点「直接返回」才离开；按 Esc / 关闭弹窗则留在阅读器
+    if (action === "cancel") {
+      window.clearTimeout(reportTimer);
+      player.stop();
+      stopTtsPoll();
+      await router.push({ name: "shelf" });
+    }
+    return;
+  }
+  if (!(await writeBookmark())) return;
+  window.clearTimeout(reportTimer);
+  player.stop();
+  stopTtsPoll();
+  await router.push({ name: "shelf" });
 }
 
 function stopTtsPoll() {
@@ -397,18 +460,22 @@ onMounted(async () => {
   try {
     book.value = await booksApi.get(props.bookId);
     chapters.value = await booksApi.chapters(props.bookId);
-    // 进度以「本地与服务端取较大值」为准：服务端只进不退，本地可能是上次没上报的更新
+    // 服务端进度是唯一权威：本地可能残留更早的章号（例如昨天已用「更新书签」改回第 1 章，
+    // 但 localStorage 还停在 511）。只有服务端没有进度时才退回本地。
     const local = Number(localStorage.getItem(`novel:progress:${props.bookId}`) ?? "0");
-    let fromServer = 0;
+    let start = Number.isFinite(local) && local >= 0 ? local : 0;
     try {
       const progress = await booksApi.progress(props.bookId);
-      if (progress.exists) fromServer = progress.chapter_idx;
+      if (progress.exists) {
+        start = progress.chapter_idx;
+        localStorage.setItem(`novel:progress:${props.bookId}`, String(start));
+      }
     } catch {
-      // 拿不到进度不影响读书，按本地来
+      // 拿不到服务端进度才用本地
     }
-    const saved = Math.max(Number.isFinite(local) ? local : 0, fromServer);
-    const start = saved < chapters.value.length ? saved : 0;
-    await loadChapter(start);
+    if (start >= chapters.value.length) start = 0;
+    // 恢复阅读位置不是「读到」，不在这里写进度；否则一打开就把旧章号重新锁回去
+    await loadChapter(start, { save: false });
     await consumePendingCite();
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : "这本书打不开");
@@ -419,6 +486,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKey);
   window.removeEventListener("scroll", trackVisibleSeg);
   if (scrollFrame) cancelAnimationFrame(scrollFrame);
+  window.clearTimeout(reportTimer);
   stopTtsPoll();
   window.clearInterval(sceneTimer);
   player.clearAudioCache();
@@ -436,7 +504,7 @@ onBeforeUnmount(() => {
     />
 
     <header class="reader-head">
-      <button class="ghost" @click="router.push({ name: 'shelf' })">
+      <button class="ghost" @click="goShelf">
         <el-icon><ArrowLeft /></el-icon>
         书架
       </button>
@@ -562,10 +630,10 @@ onBeforeUnmount(() => {
         </select>
         <button
           class="toggle"
-          title="把当前章与当前段标记为阅读进度；允许往回改（防剧透范围会跟着变）"
+          title="把当前章与当前段更新为书签；允许往回改（防剧透范围会跟着变）"
           @click="markReadHere"
         >
-          读到这儿
+          更新书签
         </button>
         <button
           class="toggle"

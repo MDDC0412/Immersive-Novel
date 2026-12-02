@@ -39,6 +39,11 @@ class ErrorCode:
     # 能力
     CAPABILITY_MISSING = "capability_missing"
 
+    # 预算与声音（M5）
+    BUDGET_EXCEEDED = "budget_exceeded"
+    VOICE_CLONE_UNSUPPORTED = "voice_clone_unsupported"
+    PREFETCH_RISK_UNCONFIRMED = "prefetch_risk_unconfirmed"
+
 
 @dataclass(slots=True)
 class AppError(Exception):

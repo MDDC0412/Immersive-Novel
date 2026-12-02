@@ -34,18 +34,15 @@ from app.providers import image as image_provider
 from app.providers.base import ProviderSpec
 from app.providers.image import ImageResult
 from app.services import providers as provider_service
+from app.services import usage
 from app.services.images import cast as cast_service
 from app.services.images import prompt as prompt_builder
 from app.services.images import scenes as scene_service
-from app.workers.queue import JobQueue
+from app.workers.queue import JobQueue, report
 
 logger = logging.getLogger("novel.images")
 
 KIND_IMAGE = "image"
-
-# 太短的章不值得画（卷首语、版权页、只有几行的过渡章）：需求 §3.9 允许 0 张，
-# 这是「一张都不生成」的自动判断之一，用户也可以把每章上限调到 0 彻底关掉。
-MIN_CHAPTER_CHARS = 200
 
 # 每章张数的硬上限：需求写 2–4，测试期建议 1；超过 4 不批准（额度会失控）。
 MAX_PER_CHAPTER = 4
@@ -336,6 +333,26 @@ async def generate_for_scene(
     target = await _save(scene, chapter, result)
     rel = paths.rel_to_data(target)
 
+    await usage.record_image(
+        session,
+        state.provider,
+        count=1,
+        book_id=scene.book_id,
+        ref_type="scene",
+        ref_id=scene.id,
+        note=f"tier={tier}",
+    )
+    if use_upscale:
+        await usage.record_image(
+            session,
+            state.provider,
+            count=1,
+            upscale=True,
+            book_id=scene.book_id,
+            ref_type="scene",
+            ref_id=scene.id,
+        )
+
     # 旧的候选图只取消「当前」标记，不删文件：用户可能还想换回去
     await session.execute(
         update(ImageAsset)
@@ -396,19 +413,30 @@ async def prefetch_chapters(
     aspect_ratio: str = "16:9",
     upscale: bool = False,
     tier: str = "auto",
+    stats: dict[str, int] | None = None,
 ) -> tuple[list[TaskJob], int]:
     """给指定章预生成插图。返回 (任务列表, 跳过/空跑的章节数)。
 
     - 每章最多 `per_chapter_max` 张（硬上限 4）；场景不够就按实际数量；
-    - 可用场景少于 `per_chapter_min`、章节太短、或没有场景 → 该章 0 张，不算失败；
+    - 可用场景少于 `per_chapter_min`、没有场景 → 该章 0 张，不算失败；
     - 已经 ready 的场景默认跳过，`force=True` 才重画；
+    - **没有摘要的章也会先按规则切场景**（长章 2–3 幕），这样「当前章 + 下一章」
+      在没跑摘要时也能出图；
     - 画幅与超分写进任务 payload，由 worker 执行时读取（入队时还不知道用哪个模型）。
+
+    `stats` 可选：把「为什么没入队」的计数带出去，接口据此给具体提示，而不是一句
+    「可能场景不足」。
     """
+    counters = stats if stats is not None else {}
+    counters.setdefault("max_zero", 0)
+    counters.setdefault("no_scene", 0)
+    counters.setdefault("already", 0)
+    counters.setdefault("enqueued", 0)
+
     book = await session.get(Book, book_id)
     if book is None:
         raise AppError(ErrorCode.NOT_FOUND, "这本书不存在。", status_code=404)
 
-    await scene_service.sync_book(session, book_id)
     current_idx = await _current_chapter_idx(session, book_id)
     max_count = max(0, min(MAX_PER_CHAPTER, per_chapter_max))
     min_count = max(0, min(max_count, per_chapter_min))
@@ -419,6 +447,7 @@ async def prefetch_chapters(
 
     jobs: list[TaskJob] = []
     if max_count == 0:
+        counters["max_zero"] = len(chapter_idxs)
         return jobs, len(chapter_idxs)
 
     skipped = 0
@@ -428,18 +457,20 @@ async def prefetch_chapters(
         )
         if chapter is None:
             continue
-        if chapter.char_count < MIN_CHAPTER_CHARS:
-            skipped += 1
-            continue
+        # 先同步场景：有摘要用模型场景，没摘要且够长就用规则场景
+        await scene_service.sync_chapter(session, chapter.id)
         scenes = await scene_service.list_for_chapter(session, chapter.id)
         if not scenes or len(scenes) < min_count:
+            counters["no_scene"] += 1
             skipped += 1
             continue
         for scene in scenes[:max_count]:
             # 已经在排队/生成中的不重复入队；已就绪的除非 force 才重画
             if scene.image_status in ("queued", "generating") and not force:
+                counters["already"] += 1
                 continue
             if scene.image_status == "ready" and not force:
+                counters["already"] += 1
                 continue
             retry = scene.image_status == "failed"
             scene.image_status = "queued"
@@ -455,6 +486,7 @@ async def prefetch_chapters(
                 force=force or retry,
             )
             jobs.append(job)
+            counters["enqueued"] += 1
     return jobs, skipped
 
 
@@ -559,6 +591,13 @@ async def handle_image(session: AsyncSession, job: TaskJob) -> None:
     except ValueError:
         payload = {}
     options = payload if isinstance(payload, dict) else {}
+    await report(
+        session,
+        job,
+        progress=5,
+        stage="image",
+        detail=f"场景 #{scene_id}：请求生图服务",
+    )
     await generate_for_scene(
         session,
         scene_id,
@@ -566,6 +605,7 @@ async def handle_image(session: AsyncSession, job: TaskJob) -> None:
         upscale=bool(options.get("upscale")),
         tier=str(options.get("tier") or "auto"),
     )
+    await report(session, job, progress=90, stage="save", detail="图片已落盘")
 
 
 def install() -> None:

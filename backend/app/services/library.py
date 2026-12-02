@@ -178,7 +178,7 @@ async def get_book(session: AsyncSession, book_id: int) -> Book:
     return book
 
 
-async def delete_book(session: AsyncSession, book_id: int) -> None:
+async def delete_book(session: AsyncSession, book_id: int, *, on_step=None) -> None:
     """删书：**一个动作清干净**，不要求用户分别删索引。
 
     数据库里的 chunks / chunk_vectors / bm25_terms / bm25_stats / chapter_summaries /
@@ -190,21 +190,33 @@ async def delete_book(session: AsyncSession, book_id: int) -> None:
     2. **BM25 的 df 统计**：倒排行会被级联删掉，但 `bm25_dict.df` 是派生统计，
        不重算就会留下「幽灵文档」，让全库检索的 IDF 偏小；
     3. **磁盘缓存**：音频（`data/audio/<book_id>/`）与插图（`data/images/<book_id>/`）。
+
+    `on_step(progress, text)` 用于后台删除任务上报进度；同步调用时不传即可。
     """
+
+    async def _step(progress: int, text: str) -> None:
+        if on_step is not None:
+            await on_step(progress, text)
+
     book = await get_book(session, book_id)
     relative = book.file_path
+    await _step(5, f"读取《{book.title}》")
     await session.delete(book)
     await session.commit()
+    await _step(35, "数据库记录已删除（重算关键词统计中…）")
 
     # ① 进程内向量缓存
     vector_store.invalidate(book_id)
+    await _step(45, "向量缓存已清理")
 
     # ② BM25 的 df：倒排已被级联删除，统计必须重算
     await bm25.rebuild_doc_freq(session)
+    await _step(65, "关键词统计已重算（删除音频/插图…）")
 
     # ③ 磁盘缓存（音频 / 插图）
     for directory in (paths.audio_dir() / str(book_id), paths.images_dir() / str(book_id)):
         shutil.rmtree(directory, ignore_errors=True)
+    await _step(80, "音频与插图已删除（删除上传原文件…）")
 
     # ④ 上传原文件
     target = paths.data_dir() / relative
@@ -212,6 +224,7 @@ async def delete_book(session: AsyncSession, book_id: int) -> None:
         target.unlink(missing_ok=True)
     except OSError:
         logger.warning("原文件删除失败（不影响数据库）：%s", relative)
+    await _step(90, "上传原文件已删除")
 
 
 async def list_chapters(session: AsyncSession, book_id: int) -> list[Chapter]:

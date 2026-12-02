@@ -81,7 +81,7 @@ async def test_cast_columns_exist():
     assert "cast_locked" in _columns("scenes")
 
 
-def test_deleting_book_cascades_to_chunks_and_index_rows(client):
+def test_deleting_book_cascades_to_chunks_and_index_rows(client, wait_job):
     book = client.post(
         "/api/books",
         files={"file": ("级联.txt", (NOVEL + "级联专用").encode(), "text/plain")},
@@ -118,7 +118,9 @@ def test_deleting_book_cascades_to_chunks_and_index_rows(client):
         )
         conn.commit()
 
-    assert client.delete(f"/api/books/{book['id']}").status_code == 204
+    response = client.delete(f"/api/books/{book['id']}")
+    assert response.status_code == 202
+    assert wait_job(client, response.json()["job_id"])["status"] == "done"
 
     with sqlite3.connect(paths.db_path()) as conn:
         for table, column in (

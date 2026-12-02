@@ -60,6 +60,10 @@ class SceneListOut(BaseModel):
     chapter_title: str = ""
     provider: ImageProviderOut = Field(default_factory=ImageProviderOut)
     scenes: list[SceneOut] = Field(default_factory=list)
+    # 「为什么没有图」的真相：有没有做过摘要、场景是模型切的还是规则切的
+    has_summary: bool = False
+    scene_source: Literal["llm", "rule", "none"] = "none"
+    char_count: int = 0
 
 
 class SceneUpdate(BaseModel):

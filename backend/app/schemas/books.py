@@ -68,3 +68,10 @@ class RebuildIn(BaseModel):
 
 class RebuildOut(BaseModel):
     chapter_count: int
+
+
+class BookDeleteOut(BaseModel):
+    """删书改为后台任务：立刻返回任务 id，书架按它显示进度条。"""
+
+    book_id: int
+    job_id: int

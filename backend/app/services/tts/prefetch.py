@@ -1,0 +1,225 @@
+"""TTS 预生成与音频保留。
+
+预生成范围（需求 §3.10）：
+- `current`：当前阅读章（默认，最省额度）
+- `next_n`：当前章 + 后 N 章
+- `range`：指定区间
+- `all`：全书
+
+**超过 5 章必须强确认**：请求里要带 `risk_ack="我已知晓风险"`，前端弹窗只是第一道，
+后端也校验——不能只靠 UI 挡住误点。
+
+保留策略：默认 30 天；**当前阅读章的音频永不清理**；另有磁盘上限，超了按最旧优先淘汰。
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import AppError, ErrorCode
+from app.db.models import Chapter, ReadingProgress, TaskJob
+from app.services import library, settings
+from app.services.tts import service as tts_service
+from app.services.tts import voices
+from app.workers.queue import JobQueue, register, report
+
+logger = logging.getLogger("novel.tts.prefetch")
+
+KIND_TTS = "tts"
+RISK_PHRASE = "我已知晓风险"
+RISK_THRESHOLD = 5
+
+
+@dataclass(slots=True)
+class Plan:
+    chapters: list[Chapter]
+    current_idx: int
+
+    @property
+    def chars(self) -> int:
+        return sum(int(chapter.char_count or 0) for chapter in self.chapters)
+
+
+async def resolve_plan(
+    session: AsyncSession,
+    book_id: int,
+    *,
+    scope: str,
+    next_n: int = 1,
+    chapter_from: int = 0,
+    chapter_to: int | None = None,
+) -> Plan:
+    chapters = await library.list_chapters(session, book_id)
+    if not chapters:
+        raise AppError(ErrorCode.BAD_REQUEST, "这本书还没有章节，先完成解析。", status_code=400)
+
+    progress = await session.get(ReadingProgress, book_id)
+    current_idx = progress.chapter_idx if progress is not None else 0
+    current_idx = max(0, min(current_idx, chapters[-1].idx))
+
+    if scope == "current":
+        picked = [chapter for chapter in chapters if chapter.idx == current_idx]
+    elif scope == "next_n":
+        limit = current_idx + max(1, min(50, next_n))
+        picked = [chapter for chapter in chapters if current_idx <= chapter.idx <= limit]
+    elif scope == "range":
+        end = chapter_to if chapter_to is not None else chapter_from
+        low, high = sorted((chapter_from, end))
+        picked = [chapter for chapter in chapters if low <= chapter.idx <= high]
+    elif scope == "all":
+        picked = chapters
+    else:
+        raise AppError(
+            ErrorCode.BAD_REQUEST,
+            f"不认识的预生成范围 `{scope}`，可选：current / next_n / range / all。",
+            status_code=400,
+        )
+
+    if not picked:
+        raise AppError(ErrorCode.BAD_REQUEST, "这个范围里没有章节。", status_code=400)
+    return Plan(chapters=picked, current_idx=current_idx)
+
+
+def check_risk(plan: Plan, risk_ack: str) -> None:
+    if len(plan.chapters) <= RISK_THRESHOLD:
+        return
+    if (risk_ack or "").strip() == RISK_PHRASE:
+        return
+    raise AppError(
+        ErrorCode.PREFETCH_RISK_UNCONFIRMED,
+        f"这个范围有 {len(plan.chapters)} 章，超过 {RISK_THRESHOLD} 章，"
+        f"必须先确认风险（输入「{RISK_PHRASE}」）。",
+        detail={
+            "chapters": len(plan.chapters),
+            "chars": plan.chars,
+            "threshold": RISK_THRESHOLD,
+            "risk_phrase": RISK_PHRASE,
+        },
+        status_code=409,
+    )
+
+
+async def prefetch(
+    session: AsyncSession,
+    queue: JobQueue,
+    book_id: int,
+    *,
+    scope: str,
+    next_n: int = 1,
+    chapter_from: int = 0,
+    chapter_to: int | None = None,
+    risk_ack: str = "",
+) -> dict[str, object]:
+    plan = await resolve_plan(
+        session,
+        book_id,
+        scope=scope,
+        next_n=next_n,
+        chapter_from=chapter_from,
+        chapter_to=chapter_to,
+    )
+    check_risk(plan, risk_ack)
+
+    enqueued = 0
+    for chapter in plan.chapters:
+        if chapter.idx == plan.current_idx:
+            priority = 0
+        elif chapter.idx <= plan.current_idx + 1:
+            priority = 1
+        else:
+            priority = 2
+        await queue.enqueue(
+            session,
+            KIND_TTS,
+            book_id=book_id,
+            ref_id=chapter.id,
+            priority=priority,
+        )
+        enqueued += 1
+
+    logger.info("预生成 TTS：书 %s 入队 %d 章", book_id, enqueued)
+    return {
+        "enqueued": enqueued,
+        "chapters": len(plan.chapters),
+        "chars": plan.chars,
+        "chapter_idxs": [chapter.idx for chapter in plan.chapters],
+    }
+
+
+async def handle_tts(session: AsyncSession, job: TaskJob) -> None:
+    """把一章的句子逐条合成并落盘；已有音频的句子跳过（幂等）。"""
+    if job.ref_id is None:
+        return
+    chapter = await session.get(Chapter, job.ref_id)
+    if chapter is None:
+        logger.warning("TTS 任务 %s 指向的章节已不存在（ref_id=%s）", job.id, job.ref_id)
+        return
+
+    segments = await library.get_segments(session, chapter.id)
+    items = await tts_service.prepare_chapter(session, chapter, segments)
+    total = max(1, len(items))
+    await report(
+        session,
+        job,
+        progress=5,
+        stage="tts",
+        detail=f"第 {chapter.idx + 1} 章：{total} 句待合成",
+    )
+
+    attempted = 0
+    succeeded = 0
+    first_error: AppError | None = None
+    profiles = await voices.ensure_defaults(session, chapter.book_id)
+    for position, item in enumerate(items, start=1):
+        profile = await voices.resolve_for_utterance(session, item, profiles)
+        if voices.is_browser(profile):
+            # 浏览器音色不需要落盘，播放时由前端本机朗读
+            succeeded += 1
+        elif item.audio_path:
+            succeeded += 1
+        else:
+            attempted += 1
+            try:
+                await tts_service.ensure_audio(session, item)
+            except AppError as exc:
+                # 预算超限要立刻停：继续跑只会把已经超的钱再超一遍
+                if exc.code == ErrorCode.BUDGET_EXCEEDED:
+                    raise
+                first_error = first_error or exc
+                logger.warning("第 %s 句合成失败：%s", item.idx, exc.message)
+            else:
+                succeeded += 1
+        if position % 5 == 0 or position == total:
+            await report(
+                session,
+                job,
+                progress=5 + int(90 * position / total),
+                stage="tts",
+                detail=f"第 {chapter.idx + 1} 章：{position}/{total} 句",
+            )
+
+    if attempted and succeeded == 0 and first_error is not None:
+        raise first_error
+
+
+async def schedule_cleanup(session: AsyncSession, queue: JobQueue) -> None:
+    """启动时排一次清理：距上次超过 24 小时才排，避免每次重启都扫一遍磁盘。"""
+    last = await settings.get(session, "last_cleanup_at")
+    if last:
+        try:
+            previous = datetime.fromisoformat(last)
+            if previous.tzinfo is None:
+                previous = previous.replace(tzinfo=UTC)
+            if (datetime.now(UTC) - previous).total_seconds() < 24 * 3600:
+                return
+        except ValueError:
+            pass
+    await queue.enqueue(session, "cleanup", priority=2)
+
+
+def install() -> None:
+    register(KIND_TTS, handle_tts)

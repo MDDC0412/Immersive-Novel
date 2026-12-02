@@ -94,8 +94,8 @@ async def test_vacuum_is_safe_on_empty_or_repeat():
     await maintenance.vacuum()
 
 
-def test_delete_endpoint_enqueues_vacuum():
-    """接口层：删书后应当能看到一个 vacuum 任务（后台压缩）。"""
+def test_delete_endpoint_enqueues_book_delete_job(wait_job):
+    """接口层：删书改为后台任务，任务中心能看到它，完成后书消失。"""
     with TestClient(app) as client:
         created = client.post(
             "/api/books",
@@ -104,11 +104,12 @@ def test_delete_endpoint_enqueues_vacuum():
         assert created.status_code == 201, created.text
         book_id = created.json()["id"]
 
-        assert client.delete(f"/api/books/{book_id}").status_code == 204
-
-        jobs = client.get("/api/jobs", params={"limit": 20}).json()["items"]
-        kinds = {job["kind"] for job in jobs}
-        assert maintenance.KIND_VACUUM in kinds, f"没有排入压缩任务，实际任务类型：{kinds}"
+        response = client.delete(f"/api/books/{book_id}")
+        assert response.status_code == 202
+        job = wait_job(client, response.json()["job_id"])
+        assert job["kind"] == "book_delete"
+        assert job["status"] == "done", job.get("error")
+        assert client.get(f"/api/books/{book_id}").status_code == 404
 
 
 @pytest.mark.parametrize("rounds", [1])

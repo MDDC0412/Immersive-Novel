@@ -22,7 +22,7 @@ import aiosqlite
 
 from app.core import paths
 from app.db.models import TaskJob
-from app.workers.queue import register
+from app.workers.queue import register, report
 
 logger = logging.getLogger("novel.maintenance")
 
@@ -84,8 +84,9 @@ async def vacuum() -> int:
 
 async def handle_vacuum(session, job: TaskJob) -> None:
     """队列里的 vacuum 任务。删书时自动排入，也可以手动触发。"""
-    del session, job  # 压缩走独立连接，不需要 ORM 会话
+    await report(session, job, progress=10, stage="vacuum", detail="重写数据库文件")
     await vacuum()
+    await report(session, job, progress=95, stage="checkpoint", detail="WAL checkpoint")
 
 
 async def enqueue_vacuum(request, session) -> None:

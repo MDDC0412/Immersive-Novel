@@ -4,6 +4,8 @@
 - `utterances.idx` 是章内稳定序号，播放进度存它，不存毫秒。
 - 音频**按需合成**并缓存：播放到哪句才合成哪句，避免打开一章就等十几秒。
 - 合成失败只影响那一句，前端自动退到浏览器朗读。
+- M5：每句用哪个音色由 `voice_profiles` 决定（手动 > 说话人绑定 > 旁白），
+  合成与记账统一走 `services/tts/voices.py`。
 """
 
 from __future__ import annotations
@@ -16,16 +18,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import paths
 from app.core.errors import AppError, ErrorCode
-from app.db.models import Chapter, Segment, Utterance
-from app.services.tts import edge
+from app.db.models import Chapter, Entity, Segment, Utterance, VoiceProfile
+from app.services import providers as provider_service
+from app.services.tts import edge, voices
 from app.services.tts.split import split_chapter
 
 logger = logging.getLogger("novel.tts")
 
 
-def mode() -> str:
-    """edge = 有真实音频；browser = 前端用 speechSynthesis 兜底。"""
-    return "edge" if edge.available() else "browser"
+async def mode(session: AsyncSession) -> str:
+    """edge = 服务端能出音频；browser = 前端用 speechSynthesis 兜底。
+
+    名字沿用 M2 的 `edge`，但现在它代表「服务端有声」（Edge 或任意 TTS 供应商）。
+    """
+    if edge.available():
+        return "edge"
+    if await provider_service.default_provider(session, "tts") is not None:
+        return "edge"
+    return "browser"
 
 
 async def list_utterances(session: AsyncSession, chapter_id: int) -> list[Utterance]:
@@ -43,24 +53,43 @@ async def prepare_chapter(
     if existing:
         return existing
 
-    rows = split_chapter([(seg.idx, seg.text) for seg in segments])
-    if not rows:
+    split_rows = split_chapter([(seg.idx, seg.text) for seg in segments])
+    if not split_rows:
         raise AppError(ErrorCode.BAD_REQUEST, "这一章没有可朗读的正文", status_code=400)
+
+    rows = [
+        {
+            "seg_idx": seg_idx,
+            "text": text,
+            "char_start": start,
+            "char_end": end,
+            "kind": kind,
+            "speaker_id": None,
+        }
+        for seg_idx, text, start, end, kind in split_rows
+    ]
+
+    # 说话人识别是尽力而为：识别不到也不影响朗读，用户可以逐句改
+    names = await voices.entity_names(session, chapter.book_id)
+    pattern = voices._build_name_pattern(list(names))
+    for index, row in enumerate(rows):
+        row["speaker_id"] = voices.detect_speaker(rows, index, pattern, names)
 
     utterances = [
         Utterance(
             book_id=chapter.book_id,
             chapter_id=chapter.id,
-            seg_idx=seg_idx,
+            seg_idx=row["seg_idx"],
             idx=idx,
-            text=text,
-            kind=kind,
-            char_start=start,
-            char_end=end,
+            text=row["text"],
+            kind=row["kind"],
+            char_start=row["char_start"],
+            char_end=row["char_end"],
+            speaker_id=row["speaker_id"],
             voice=edge.DEFAULT_VOICE,
             status="pending",
         )
-        for idx, (seg_idx, text, start, end, kind) in enumerate(rows)
+        for idx, row in enumerate(rows)
     ]
     session.add_all(utterances)
     await session.commit()
@@ -80,40 +109,103 @@ async def ensure_audio(session: AsyncSession, utterance: Utterance) -> Path:
         if cached.exists():
             return cached
 
-    if not edge.available():
+    profile = await voices.resolve_for_utterance(session, utterance)
+    if voices.is_browser(profile):
         raise AppError(
-            ErrorCode.PROVIDER_UNAVAILABLE,
-            "服务端没有可用的 TTS，将使用浏览器朗读",
-            detail="安装 edge-tts 或配置 TTS 供应商后可生成音频",
+            ErrorCode.BAD_REQUEST,
+            "这句用的是浏览器本机音色，不需要服务端合成。",
             retryable=False,
-            status_code=503,
+            status_code=400,
         )
-
     try:
-        audio, duration_ms = await edge.synthesize(utterance.text, utterance.voice)
-    except Exception as exc:  # 网络、服务变更、限流都可能
+        result = await voices.synthesize(
+            session,
+            profile=profile,
+            text=utterance.text,
+            book_id=utterance.book_id,
+            action="tts",
+            ref_type="utterance",
+            ref_id=utterance.id,
+        )
+    except AppError:
         utterance.status = "failed"
         await session.commit()
-        raise AppError(
-            ErrorCode.PROVIDER_UNAVAILABLE,
-            "TTS 合成失败，将使用浏览器朗读",
-            detail=str(exc)[:200],
-            retryable=True,
-            status_code=503,
-        ) from exc
+        raise
 
     target_dir = paths.audio_dir() / str(utterance.book_id) / str(utterance.chapter_id)
     target_dir.mkdir(parents=True, exist_ok=True)
-    target = target_dir / f"{utterance.idx}.mp3"
-    target.write_bytes(audio)
+    extension = voices.media_extension(result.content_type)
+    target = target_dir / f"{utterance.idx}{extension}"
+    # 换音色后扩展名可能从 mp3 变 wav：把旧文件删掉，别留两份
+    for stale in target_dir.glob(f"{utterance.idx}.*"):
+        if stale != target:
+            stale.unlink(missing_ok=True)
+    target.write_bytes(result.audio)
 
-    utterance.audio_path = target.relative_to(paths.data_dir()).as_posix()
-    utterance.duration_ms = duration_ms or _estimate_ms(utterance.text)
+    utterance.audio_path = paths.rel_to_data(target)
+    utterance.audio_format = extension.lstrip(".")
+    utterance.audio_bytes = len(result.audio)
+    utterance.duration_ms = result.duration_ms
+    # 不把「自动解析出的音色」写成强制绑定：换默认旁白后，老句子要能跟着换
+    if utterance.voice_manual:
+        utterance.voice_profile_id = profile.id
+    utterance.voice = profile.voice_id
     utterance.status = "ready"
     await session.commit()
     return target
 
 
-def _estimate_ms(text: str) -> int:
-    """兜底时长：中文按每秒 5 字估。只用于进度条，不追求精确。"""
-    return max(400, int(len(text) / 5 * 1000))
+async def correct_utterance(
+    session: AsyncSession,
+    utterance: Utterance,
+    *,
+    fields: dict,
+) -> Utterance:
+    """逐句纠正说话人 / 音色。改完把这句已合成的音频删掉，下次播放重新合成。
+
+    `fields` 用 `model_dump(exclude_unset=True)` 的语义：键存在就改，值为 None 就清空。
+    """
+    changed = False
+    if "voice_profile_id" in fields:
+        profile_id = fields["voice_profile_id"]
+        if profile_id is None:
+            utterance.voice_profile_id = None
+            utterance.voice_manual = False
+        else:
+            profile = await session.get(VoiceProfile, profile_id)
+            if profile is None or profile.book_id != utterance.book_id:
+                raise AppError(ErrorCode.BAD_REQUEST, "这个音色不属于这本书。", status_code=400)
+            utterance.voice_profile_id = profile.id
+            utterance.voice_manual = True
+            utterance.voice = profile.voice_id
+        changed = True
+
+    if "speaker_id" in fields:
+        speaker_id = fields["speaker_id"]
+        if speaker_id is not None:
+            entity = await session.get(Entity, speaker_id)
+            if entity is None or entity.book_id != utterance.book_id:
+                raise AppError(ErrorCode.BAD_REQUEST, "这个角色不属于这本书。", status_code=400)
+        utterance.speaker_id = speaker_id or None
+        # 改说话人后旧的手动音色绑定不再成立，交回「说话人绑定/默认旁白」解析
+        if "voice_profile_id" not in fields:
+            utterance.voice_profile_id = None
+            utterance.voice_manual = False
+        changed = True
+
+    if changed:
+        _drop_audio(utterance)
+    await session.commit()
+    await session.refresh(utterance)
+    return utterance
+
+
+def _drop_audio(utterance: Utterance) -> None:
+    if not utterance.audio_path:
+        return
+    target = paths.data_dir() / utterance.audio_path
+    target.unlink(missing_ok=True)
+    utterance.audio_path = None
+    utterance.status = "pending"
+    utterance.duration_ms = None
+    utterance.audio_bytes = 0

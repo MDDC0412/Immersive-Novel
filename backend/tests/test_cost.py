@@ -38,11 +38,17 @@ async def _book(session, title: str, chapters: int, chunks_per_chapter: int) -> 
         file_path=f"uploads/{title}.txt",
         file_sha256=f"sha-cost-{title}",
         chapter_count=chapters,
+        total_chars=chapters * chunks_per_chapter * 100,
     )
     session.add(book)
     await session.flush()
     for chapter_idx in range(chapters):
-        chapter = Chapter(book_id=book.id, idx=chapter_idx, title=f"第{chapter_idx + 1}章")
+        chapter = Chapter(
+            book_id=book.id,
+            idx=chapter_idx,
+            title=f"第{chapter_idx + 1}章",
+            char_count=chunks_per_chapter * 100,
+        )
         session.add(chapter)
         await session.flush()
         for index in range(chunks_per_chapter):
@@ -152,6 +158,81 @@ async def test_rerank_is_priced_per_thousand_requests():
     assert abs(rerank.cost - 1.0) < 1e-9
 
 
+async def test_embedding_uses_full_book_not_indexed_chunks():
+    """书刚上架、一块都没入库时，也要能按全文估向量化。"""
+    await init_db()
+    async with SessionLocal() as session:
+        book_id = await _book(session, "估价书G", chapters=20, chunks_per_chapter=2)
+        book = await session.get(Book, book_id)
+        book.total_chars = 40_000  # 4 万字 → 100 块；实际只入库 40 块
+        await session.commit()
+        result = await cost_service.estimate(session, book_id=book_id, with_rerank=False)
+
+    embedding = next(item for item in result.items if item.name == "向量化")
+    assert result.estimated_chunks == 100
+    assert result.indexed_chunks == 40
+    assert embedding.quantity == 100
+    assert embedding.tokens_in == 100 * 280
+    assert "已入库 40 块" in embedding.note
+
+
+async def test_summary_scope_is_independent_from_images():
+    await init_db()
+    async with SessionLocal() as session:
+        book_id = await _book(session, "估价书H", chapters=20, chunks_per_chapter=1)
+        ten = await cost_service.estimate(
+            session, book_id=book_id, summary_whole_book=False, with_rerank=False
+        )
+        all_summary = await cost_service.estimate(
+            session, book_id=book_id, summary_whole_book=True, with_rerank=False
+        )
+
+    ten_item = next(item for item in ten.items if item.name == "章节摘要")
+    all_item = next(item for item in all_summary.items if item.name == "章节摘要")
+    assert ten_item.quantity == 10
+    assert all_item.quantity == 20
+    assert all_item.tokens_in == ten_item.tokens_in * 2
+
+
+async def test_tts_cost_scales_with_characters_and_scope():
+    """TTS 按元 / 百万字符计；前 10 章与全书两个范围要能分开。"""
+    await init_db()
+    async with SessionLocal() as session:
+        await provider_service.create_provider(
+            session,
+            ProviderIn(
+                kind="tts",
+                name="估价 TTS",
+                protocol="openai",
+                base_url="http://127.0.0.1:1/v1",
+                model="fake-tts",
+                api_key="sk-fake",
+                pricing={"per_1m_chars": 100.0},
+                is_default=True,
+            ),
+        )
+        book_id = await _book(session, "估价书T", chapters=20, chunks_per_chapter=1)
+        ten = await cost_service.estimate(
+            session, book_id=book_id, with_tts=True, with_rerank=False, with_embedding=False
+        )
+        whole = await cost_service.estimate(
+            session,
+            book_id=book_id,
+            with_tts=True,
+            tts_whole_book=True,
+            with_rerank=False,
+            with_embedding=False,
+        )
+
+    ten_item = next(item for item in ten.items if item.name == "朗读合成")
+    whole_item = next(item for item in whole.items if item.name == "朗读合成")
+    assert ten.tts_chars == 10 * 100
+    assert whole.tts_chars == 20 * 100
+    assert ten_item.quantity == 1000
+    assert abs(ten_item.cost - 0.1) < 1e-9
+    assert abs(whole_item.cost - 0.2) < 1e-9
+
+
 def test_cost_endpoint_shape():
     with TestClient(app) as client:
         resp = client.post("/api/cost/estimate", json={"questions": 5, "with_rerank": False})
@@ -198,9 +279,9 @@ async def test_image_cost_is_per_shot_and_scales_with_volume():
     assert abs(shots.cost - 10 * 0.5) < 1e-9
     assert result.total >= shots.cost
 
-    # 没勾插图：不出这一项，并在「未计入」里说明
+    # 没勾插图：不出这一项，并在「估算口径」里说明
     assert "场景生图" not in {item.name for item in off.items}
-    assert any("插图已关闭" in line for line in off.unknown)
+    assert any("插图已关闭" in line for line in off.assumptions)
 
 
 async def test_image_cost_without_provider_is_reported_unknown():

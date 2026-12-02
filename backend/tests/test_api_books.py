@@ -86,9 +86,14 @@ def test_rebuild_chapters_merges(client):
     assert chapters, "重建前应有原始章节"
 
 
-def test_delete_cascades(client):
+def test_delete_cascades(client, wait_job):
     book = _upload(client, "待删书.txt", NOVEL + "待删").json()
-    assert client.delete(f"/api/books/{book['id']}").status_code == 204
+    resp = client.delete(f"/api/books/{book['id']}")
+    assert resp.status_code == 202
+    job = wait_job(client, resp.json()["job_id"])
+    assert job["status"] == "done"
+    assert job["progress"] == 100
+    assert job["ref_label"] == f"删除《{book['title']}》"
     assert client.get(f"/api/books/{book['id']}").status_code == 404
     assert client.get(f"/api/books/{book['id']}/chapters").status_code == 404
 

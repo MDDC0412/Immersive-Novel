@@ -48,3 +48,21 @@ async def put_progress(
         audio_ms=payload.audio_ms,
     )
     return _to_out(row)
+
+
+@router.post("/{book_id}/progress/mark", response_model=ProgressOut)
+async def mark_progress(
+    book_id: int, payload: ProgressIn, session: AsyncSession = Depends(get_session)
+) -> ProgressOut:
+    """手动标记「读到这儿」：允许把进度调回真实位置（显式操作才允许倒退）。"""
+    row = await progress_service.save_progress(
+        session,
+        book_id,
+        chapter_idx=payload.chapter_idx,
+        utterance_idx=payload.utterance_idx,
+        seg_id=payload.seg_id,
+        mode=payload.mode or "manual",
+        audio_ms=payload.audio_ms,
+        force=True,
+    )
+    return _to_out(row)

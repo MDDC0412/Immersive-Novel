@@ -8,13 +8,14 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_serializer
 
 Kind = Literal["llm", "embed", "rerank", "tts", "image"]
+CostClass = Literal["free", "paid", "unknown"]
 
 # 各类能力允许的协议；和 providers/ 下的适配器一一对应
 PROTOCOLS: dict[str, tuple[str, ...]] = {
     "llm": ("openai",),
     "embed": ("openai",),
     "rerank": ("openai", "siliconflow", "cohere", "dashscope"),
-    "tts": ("openai",),
+    "tts": ("openai", "dashscope", "minimax", "custom"),
     "image": ("openai",),
 }
 
@@ -38,6 +39,10 @@ class ProviderIn(BaseModel):
     max_output_tokens: int | None = Field(default=None, ge=1)
     pricing: dict[str, float] = Field(default_factory=dict)
     capabilities: dict[str, bool] = Field(default_factory=dict)
+    # 预算里「免费/付费」的判定依据。unknown 按付费处理（宁可少花）
+    cost_class: CostClass = "unknown"
+    # 自定义 HTTP TTS 的适配器配置（只有 protocol=custom 用）
+    adapter: dict[str, Any] | None = None
     is_default: bool | None = None
 
 
@@ -56,6 +61,8 @@ class ProviderUpdate(BaseModel):
     max_output_tokens: int | None = Field(default=None, ge=1)
     pricing: dict[str, float] | None = None
     capabilities: dict[str, bool] | None = None
+    cost_class: CostClass | None = None
+    adapter: dict[str, Any] | None = None
     is_default: bool | None = None
 
 
@@ -88,6 +95,8 @@ class ProviderOut(BaseModel):
     max_output_tokens: int | None = None
     pricing: dict[str, Any] = Field(default_factory=dict)
     capabilities: dict[str, Any] = Field(default_factory=dict)
+    cost_class: str = "unknown"
+    adapter: dict[str, Any] = Field(default_factory=dict)
     last_check: ProviderCheck | None = None
     created_at: datetime
 

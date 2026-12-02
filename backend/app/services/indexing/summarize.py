@@ -17,36 +17,20 @@ from typing import Any
 from app.core.errors import AppError, ErrorCode
 from app.providers.base import ProviderSpec
 from app.providers.llm import ChatResult, ReasoningLevel, chat
+from app.services import prompts
 
 # 一章最多喂这么多字。超长章（三体2 有 14 万字的「章」）先截断并告警，
 # 而不是硬塞进去——上下文一爆，整章的钱都白花。
 MAX_CHAPTER_CHARS = 12000
 
-# 思考型模型要留足输出额度：JSON 写到一半被截断比失败更糟（会静默丢字段）
-SUMMARY_MAX_TOKENS = 3000
+# 思考型模型要留足输出额度：JSON 写到一半被截断比失败更糟（会静默丢字段）。
+# 12K 字的长章实测会顶到 3000 上限，提到 4096 后仍有截断，但至少不会频繁失败。
+SUMMARY_MAX_TOKENS = 4096
 
 # 单章 12K 字 + 思考型模型，实测能跑到 40s 以上；默认 60s 会误杀（踩过：重试 3 次全超时）
 SUMMARY_TIMEOUT_SECONDS = 240.0
 
-SYSTEM_PROMPT = (
-    "你是小说分析助手。只输出一个 JSON 对象，不要解释，不要 markdown 代码块。\n"
-    "JSON 结构：\n"
-    "{\n"
-    '  "summary": "120 字以内的本章梗概",\n'
-    '  "entities": {\n'
-    '    "new": [{"name": "人物或组织名", "type": "person|place|org|work|other",\n'
-    '             "description": "一句话说明"}],\n'
-    '    "aliases": [{"alias": "文中的其他叫法", "canonical": "正式名"}]\n'
-    "  },\n"
-    '  "scenes": [\n'
-    '    {"para_range": [起始段落号, 结束段落号], "beat": "这一幕发生了什么",\n'
-    '     "visual_prompt": "用于绘图的英文提示词"}\n'
-    "  ]\n"
-    "}\n"
-    "要求：entities 只列本章新出现或新确认的；type 只能是 person/place/org/work/other 之一，"
-    "人物一律 person；aliases 只在正文里确实用了别的称呼时才给；\n"
-    "scenes 按剧情转折切 2-5 段；para_range 用下面正文里标注的段落号；没有就输出空数组。"
-)
+SYSTEM_PROMPT = prompts.builtin("chapter_summary")
 
 
 @dataclass(slots=True)
@@ -76,12 +60,77 @@ def build_user_prompt(chapter_title: str, paragraphs: list[tuple[int, str]]) -> 
 
 
 def _strip_fence(text: str) -> str:
-    """有些模型仍会套 ```json，剥掉再解析。"""
+    """剥掉 ```json 包装，并尽量截出第一个完整的 JSON 对象。
+
+    模型常见的两种脏输出：
+    1. 前后带解释文字（「好的，下面是 JSON：{...} 希望有帮助」）；
+    2. 代码块围栏。
+    这里只做「取第一个 { 到最后一个 }」，不猜内容。
+    """
     stripped = text.strip()
     if stripped.startswith("```"):
         stripped = re.sub(r"^```[a-zA-Z]*\s*", "", stripped)
         stripped = re.sub(r"\s*```$", "", stripped)
+    stripped = stripped.strip()
+    start, end = stripped.find("{"), stripped.rfind("}")
+    if start >= 0 and end > start:
+        stripped = stripped[start : end + 1]
     return stripped.strip()
+
+
+def _close_fragment(text: str) -> str:
+    """把被截断的 JSON 补成可解析的形状：补引号、补括号。
+
+    这是「尽力而为」：补不回来就交给上层报错，绝不返回半真半假的数据。
+    """
+    stack: list[str] = []
+    in_string = False
+    escaped = False
+    for char in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            stack.append("}")
+        elif char == "[":
+            stack.append("]")
+        elif char in "}]" and stack:
+            stack.pop()
+    fixed = text
+    if in_string:
+        fixed += '"'
+    fixed += "".join(reversed(stack))
+    return fixed
+
+
+def _loads_json(payload: str) -> Any | None:
+    """宽松解析：先剥围栏/前后废话，再试原样、去尾逗号、补截断括号。"""
+    payload = _strip_fence(payload)
+    candidates = [payload, re.sub(r",\s*([}\]])", r"\1", payload)]
+    for candidate in candidates:
+        try:
+            return json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+    repaired = _close_fragment(candidates[-1])
+    try:
+        return json.loads(repaired)
+    except json.JSONDecodeError:
+        # 截断可能发生在半个 key/value 上：退到最后一个逗号再补
+        cut = repaired.rfind(",")
+        if cut > 0:
+            try:
+                return json.loads(_close_fragment(repaired[:cut]))
+            except json.JSONDecodeError:
+                return None
+        return None
 
 
 def _as_pairs(value: Any) -> list[tuple[int, int]]:
@@ -98,15 +147,14 @@ def _as_pairs(value: Any) -> list[tuple[int, int]]:
 def parse_summary(text: str, *, seg_min: int, seg_max: int) -> SummaryResult:
     """解析模型输出。**宁可丢字段也不抛异常**——一章解析失败不该毁掉整本书的索引。"""
     payload = _strip_fence(text)
-    try:
-        data = json.loads(payload)
-    except json.JSONDecodeError as exc:
+    data = _loads_json(payload)
+    if data is None:
         raise AppError(
             ErrorCode.PROVIDER_BAD_RESPONSE,
             "模型返回的不是合法 JSON，这一章的摘要没能生成。",
             status_code=502,
-            detail=str(exc)[:200],
-        ) from exc
+            detail=f"片段：{payload[:120]}",
+        )
 
     if not isinstance(data, dict):
         raise AppError(
@@ -169,6 +217,7 @@ async def summarize_chapter(
     *,
     max_chars: int = MAX_CHAPTER_CHARS,
     reasoning: ReasoningLevel = "disabled",
+    system_prompt: str | None = None,
 ) -> SummaryResult:
     """对一章做一次结构化调用。超长章截断并在结果里标记 `truncated`。
 
@@ -195,7 +244,7 @@ async def summarize_chapter(
         # 结构化调用比普通对话慢得多，给足超时；ProviderSpec 是冻结的，用 replace 派生
         replace(spec, timeout=SUMMARY_TIMEOUT_SECONDS),
         [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt or SYSTEM_PROMPT},
             {"role": "user", "content": build_user_prompt(chapter_title, kept)},
         ],
         temperature=0.2,
@@ -218,6 +267,7 @@ async def summarize_book(
     *,
     max_chars: int = 8000,
     reasoning: ReasoningLevel = "disabled",
+    system_prompt: str | None = None,
 ) -> tuple[str, ChatResult]:
     """书目层：把各章摘要压成一段全书梗概，供全局模式做书级路由。"""
     lines: list[str] = []
@@ -234,8 +284,7 @@ async def summarize_book(
         [
             {
                 "role": "system",
-                "content": "你在为书库做索引。根据各章梗概写一段 200 字以内的全书梗概，"
-                "点明题材、主线、主要人物与故事走向。只输出梗概本身，不要任何解释。",
+                "content": system_prompt or prompts.builtin("book_summary"),
             },
             {"role": "user", "content": f"书名：{book_title}\n\n各章梗概：\n" + "\n".join(lines)},
         ],

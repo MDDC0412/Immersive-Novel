@@ -24,6 +24,14 @@ charset-normalizer>=3.4
 
 cryptography>=43
 
+# 时区：预算的日/周/月按 APP_TIMEZONE 切分。Windows 与 slim 镜像不一定带系统 tzdata，
+# 这个包是 zoneinfo 的兜底数据源（纯数据，无依赖）。
+tzdata>=2024.1
+
+# 免费 TTS 兜底（LGPL-3.0；本项目已整体 AGPL-3.0，兼容，见 README 致谢）。
+# 缺了它也能跑：朗读自动降级到浏览器 speechSynthesis。
+edge-tts>=7.0
+
 # 待接入（先不做）：
 # - .doc 老格式：LibreOffice headless 转换，无则 antiword 兜底
 # - .epub：ebooklib 许可证为 GPL 系，暂不引入，等确认替代方案

@@ -29,12 +29,16 @@ async def save_progress(
     seg_id: int | None = None,
     mode: str = "text",
     audio_ms: int = 0,
+    force: bool = False,
 ) -> ReadingProgress:
-    """写入进度。**只进不退**：章号比上次小的写入直接忽略。
+    """写入进度。默认**只进不退**；`force=True` 用于用户手动「读到这儿」。
 
-    为什么只进不退：阅读器切章、朗读跳句、浏览器后退都会触发写入，
+    为什么默认只进不退：阅读器切章、朗读跳句、浏览器后退都会触发写入，
     如果允许回退，一次误触就能把「我已经读到 30 章」改成 3 章，剧透防线跟着失效。
     用户真要回看，重读不影响进度，只是不往回记。
+
+    但「只是翻目录看一眼第 511 章」也会把进度推到 511，这正是用户搞不清的地方。
+    所以提供一个显式按钮：`force=True` 时允许把进度调回真实读到的位置。
     """
     chapter_id = await session.scalar(
         select(Chapter.id).where(Chapter.book_id == book_id, Chapter.idx == chapter_idx)
@@ -55,11 +59,11 @@ async def save_progress(
         )
         session.add(row)
     else:
-        if chapter_idx < row.chapter_idx:
-            return row  # 只进不退
+        if chapter_idx < row.chapter_idx and not force:
+            return row  # 只进不退（手动标记除外）
         row.chapter_id = int(chapter_id)
         row.chapter_idx = chapter_idx
-        # 同一章内句号单调前进；跨章后从新章的句号开始
+        # 同一章内句号单调前进；跨章后从新章的句号开始；手动标记允许回退到本段
         row.utterance_idx = utterance_idx
         row.seg_id = seg_id
         row.mode = mode

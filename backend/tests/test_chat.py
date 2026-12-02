@@ -206,7 +206,7 @@ async def test_history_window_by_tokens_budget():
     assert window[0].content == "短的最近一句"
 
 
-def test_delete_book_cascades_chats():
+def test_delete_book_cascades_chats(wait_job):
     """删书时挂在它上面的会话必须一起走（AGENTS.md §4.3）。"""
     with TestClient(app) as client:
         book = client.post(
@@ -214,5 +214,7 @@ def test_delete_book_cascades_chats():
             files={"file": ("对话级联.txt", "第一章 山雨\n\n雾浓了。\n".encode(), "text/plain")},
         ).json()
         chat = client.post("/api/chats", json={"book_id": book["id"]}).json()
-        assert client.delete(f"/api/books/{book['id']}").status_code == 204
+        resp = client.delete(f"/api/books/{book['id']}")
+        assert resp.status_code == 202
+        assert wait_job(client, resp.json()["job_id"])["status"] == "done"
         assert client.get(f"/api/chats/{chat['id']}").status_code == 404

@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile, status
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Book
+from app.core.errors import AppError, ErrorCode
+from app.db.models import Book, TaskJob
 from app.db.session import get_session
 from app.schemas.books import (
+    BookDeleteOut,
     BookOut,
     ChapterDetail,
     ChapterRename,
@@ -18,7 +22,7 @@ from app.schemas.books import (
     RebuildOut,
     SegmentOut,
 )
-from app.services import library, maintenance
+from app.services import deletion, library
 
 router = APIRouter(prefix="/api/books", tags=["books"])
 
@@ -73,19 +77,59 @@ async def get_book(book_id: int, session: AsyncSession = Depends(get_session)) -
     return _to_book_out(await library.get_book(session, book_id))
 
 
-@router.delete("/{book_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{book_id}", status_code=status.HTTP_202_ACCEPTED, response_model=BookDeleteOut)
 async def delete_book(
     book_id: int,
     request: Request,
     session: AsyncSession = Depends(get_session),
-) -> None:
-    """删书：一次调用清干净，随后在后台把空出来的磁盘空间还回去。
+) -> BookDeleteOut:
+    """删书改为后台任务：立刻返回任务 id，书架按它显示进度条。
 
-    VACUUM 不在这个请求里同步跑——它要重写整个文件，书库大时会「点删除转圈十几秒」。
-    排成后台任务，接口立刻返回，压缩紧跟着执行。
+    真正的删除（数据库级联、BM25 df 重算、音视频与插图目录、上传原文件、VACUUM）
+    在 `services/deletion.py` 里跑，任务中心也能看到。
     """
-    await library.delete_book(session, book_id)
-    await maintenance.enqueue_vacuum(request, session)
+    book = await library.get_book(session, book_id)
+
+    existing = await session.scalar(
+        select(TaskJob)
+        .where(
+            TaskJob.kind == deletion.KIND_BOOK_DELETE,
+            TaskJob.ref_id == book_id,
+            TaskJob.status.in_(("queued", "running")),
+        )
+        .order_by(TaskJob.id.desc())
+        .limit(1)
+    )
+    if existing is not None:
+        return BookDeleteOut(book_id=book_id, job_id=existing.id)
+
+    queue = getattr(request.app.state, "jobs", None)
+    if queue is None:
+        raise AppError(
+            ErrorCode.PROVIDER_UNAVAILABLE,
+            "任务队列还没启动，稍后再试。",
+            status_code=503,
+        )
+
+    # 这本书排队中的旧任务（摘要 / 向量化…）先取消，避免删到一半还有任务往里写
+    await session.execute(
+        update(TaskJob)
+        .where(TaskJob.book_id == book_id, TaskJob.status == "queued")
+        .values(status="canceled", stage="canceled", finished_at=datetime.now(UTC))
+    )
+    book.status = "deleting"
+    await session.commit()
+
+    job = await queue.enqueue(
+        session,
+        deletion.KIND_BOOK_DELETE,
+        book_id=None,  # 挂在 book_id 上会被级联删掉；用 ref_id 指向书
+        ref_id=book_id,
+        priority=0,
+        payload_json=json.dumps({"title": book.title}, ensure_ascii=False),
+        force=True,
+    )
+    return BookDeleteOut(book_id=book_id, job_id=job.id)
 
 
 @router.get("/{book_id}/chapters", response_model=list[ChapterSummary])

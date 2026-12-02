@@ -13,6 +13,18 @@ ChatMode = Literal["companion", "analysis", "global"]
 MemMode = Literal["recent", "tokens"]
 
 
+class RetrievalConfig(BaseModel):
+    """书灵的召回强度。三个数各自独立：
+
+    - `vector_k` / `bm25_k`：每路取多少候选（30 是实测默认）；
+    - `rerank_n`：送进重排的条数（重排是每问唯一花钱的环节，调大更准也更贵）。
+    """
+
+    vector_k: int = Field(default=30, ge=1, le=200)
+    bm25_k: int = Field(default=30, ge=1, le=200)
+    rerank_n: int = Field(default=20, ge=1, le=100)
+
+
 def _iso(value: datetime | None) -> str | None:
     if value is None:
         return None
@@ -27,6 +39,7 @@ class ChatIn(BaseModel):
     mode: ChatMode = "companion"
     mem_mode: MemMode = "recent"
     mem_size: int = Field(default=6, ge=1, le=100)
+    retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
 
 
 class ChatPatch(BaseModel):
@@ -34,6 +47,7 @@ class ChatPatch(BaseModel):
     mode: ChatMode | None = None
     mem_mode: MemMode | None = None
     mem_size: int | None = Field(default=None, ge=1, le=100)
+    retrieval: RetrievalConfig | None = None
 
 
 class ChatOut(BaseModel):
@@ -44,6 +58,7 @@ class ChatOut(BaseModel):
     mode: str
     mem_mode: str
     mem_size: int
+    retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
     created_at: datetime
     updated_at: datetime
 

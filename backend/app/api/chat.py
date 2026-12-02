@@ -22,7 +22,10 @@ from app.schemas.chat import (
     ChatPatch,
     CitationOut,
     MessageOut,
+    RetrievalConfig,
 )
+from app.services import budget
+from app.services import providers as provider_service
 from app.services.chat import service as chat_service
 
 router = APIRouter(prefix="/api/chats", tags=["chat"])
@@ -32,6 +35,10 @@ async def _to_chat_out(session: AsyncSession, chat) -> ChatOut:
     title = ""
     if chat.book_id is not None:
         title = await session.scalar(select(Book.title).where(Book.id == chat.book_id)) or ""
+    try:
+        retrieval = RetrievalConfig.model_validate_json(chat.retrieval_json or "{}")
+    except ValueError:
+        retrieval = RetrievalConfig()
     return ChatOut(
         id=chat.id,
         book_id=chat.book_id,
@@ -40,6 +47,7 @@ async def _to_chat_out(session: AsyncSession, chat) -> ChatOut:
         mode=chat.mode,
         mem_mode=chat.mem_mode,
         mem_size=chat.mem_size,
+        retrieval=retrieval,
         created_at=chat.created_at,
         updated_at=chat.updated_at,
     )
@@ -82,6 +90,7 @@ async def create_chat(payload: ChatIn, session: AsyncSession = Depends(get_sessi
         mode=payload.mode,
         mem_mode=payload.mem_mode,
         mem_size=payload.mem_size,
+        retrieval=payload.retrieval.model_dump(),
     )
     return await _to_chat_out(session, chat)
 
@@ -131,6 +140,8 @@ async def patch_chat(
         chat.mem_mode = payload.mem_mode
     if payload.mem_size is not None:
         chat.mem_size = payload.mem_size
+    if payload.retrieval is not None:
+        chat.retrieval_json = payload.retrieval.model_dump_json()
     await session.commit()
     await session.refresh(chat)
     return await _to_chat_out(session, chat)
@@ -170,6 +181,21 @@ async def ask(chat_id: int, payload: AskIn) -> StreamingResponse:
     if chat is None:
         await session.close()
         raise AppError(ErrorCode.NOT_FOUND, "这个对话不存在。", status_code=404)
+
+    # 预算闸门要在 SSE 开始之前判：一旦已经开始推流，再抛错前端只能看到断流
+    try:
+        llm_provider = await provider_service.default_provider(session, "llm")
+        if llm_provider is not None:
+            await budget.ensure_allowed(
+                session,
+                capability="llm",
+                provider=llm_provider,
+                book_id=chat.book_id,
+                action="chat",
+            )
+    except Exception:
+        await session.close()
+        raise
 
     async def generate():
         try:

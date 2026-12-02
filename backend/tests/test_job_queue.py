@@ -327,3 +327,32 @@ async def test_jobs_endpoint_reports_progress():
 
         kinds = client.get("/api/jobs/kinds").json()
         assert isinstance(kinds, list)
+
+
+async def test_cleanup_endpoint_only_deletes_terminal_jobs():
+    """批量清理只删 done/failed/canceled，运行中的任务必须留着。"""
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    await init_db()
+    async with SessionLocal() as session:
+        done = TaskJob(kind="unit-clean", status="done", progress=100)
+        failed = TaskJob(kind="unit-clean", status="failed", error="x")
+        running = TaskJob(kind="unit-clean", status="running")
+        session.add_all([done, failed, running])
+        await session.commit()
+        ids = [done.id, failed.id, running.id]
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/jobs/cleanup",
+            json={"statuses": ["done", "failed", "canceled", "running"]},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["deleted"] == 2
+
+    async with SessionLocal() as session:
+        assert await session.get(TaskJob, ids[2]) is not None
+        assert await session.get(TaskJob, ids[0]) is None
+        assert await session.get(TaskJob, ids[1]) is None

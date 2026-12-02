@@ -51,6 +51,8 @@ class Provider(Base):
     extra_json: Mapped[str] = mapped_column(Text, default="{}")
     pricing_json: Mapped[str] = mapped_column(Text, default="{}")
     capabilities_json: Mapped[str] = mapped_column(Text, default="{}")
+    # 预算里的「免费/付费」判定：free|paid|unknown。unknown 按付费处理（宁可少花）
+    cost_class: Mapped[str] = mapped_column(String(8), default="unknown")
     is_default: Mapped[bool] = mapped_column(Boolean, default=False)
     last_check_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -139,7 +141,19 @@ class Utterance(Base):
     char_start: Mapped[int] = mapped_column(Integer, default=0)
     char_end: Mapped[int] = mapped_column(Integer, default=0)
     voice: Mapped[str] = mapped_column(String(64), default="")
+    # M5：这句由谁说、用哪个音色档案；空 = 按角色卡/默认档解析
+    speaker_id: Mapped[int | None] = mapped_column(
+        ForeignKey("entities.id", ondelete="SET NULL"), nullable=True
+    )
+    voice_profile_id: Mapped[int | None] = mapped_column(
+        ForeignKey("voice_profiles.id", ondelete="SET NULL"), nullable=True
+    )
+    # 只有用户逐句手动指定音色才为真；合成时自动解析出的音色不锁死，
+    # 否则换默认旁白后老句子还坚持用旧音色（2026-12-02 用户反馈）
+    voice_manual: Mapped[bool] = mapped_column(Boolean, default=False)
     audio_path: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    audio_format: Mapped[str] = mapped_column(String(8), default="mp3")
+    audio_bytes: Mapped[int] = mapped_column(Integer, default=0)
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(16), default="pending")
 
@@ -242,6 +256,9 @@ class ChapterSummary(Base):
     model: Mapped[str] = mapped_column(String(128), default="")
     tokens_in: Mapped[int] = mapped_column(Integer, default=0)
     tokens_out: Mapped[int] = mapped_column(Integer, default=0)
+    # 生成时用的提示词版本（M5）：改坏了能追溯是哪版生成的
+    prompt_key: Mapped[str] = mapped_column(String(64), default="")
+    prompt_version: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -379,6 +396,13 @@ class TaskJob(Base):
     ref_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     priority: Mapped[int] = mapped_column(Integer, default=2)
     status: Mapped[str] = mapped_column(String(12), default="queued")
+    # 预算超限：只暂停、不删；claim 时跳过，界面可见可恢复
+    paused: Mapped[bool] = mapped_column(Boolean, default=False)
+    paused_reason: Mapped[str] = mapped_column(Text, default="")
+    # 任务中心：0-100 的进度 + 当前阶段说明（由处理器上报）
+    progress: Mapped[int] = mapped_column(Integer, default=0)
+    stage: Mapped[str] = mapped_column(String(16), default="")
+    detail: Mapped[str] = mapped_column(Text, default="")
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     max_attempts: Mapped[int] = mapped_column(Integer, default=3)
     payload_json: Mapped[str] = mapped_column(Text, default="{}")
@@ -424,6 +448,8 @@ class Chat(Base):
     mode: Mapped[str] = mapped_column(String(12), default="companion")
     mem_mode: Mapped[str] = mapped_column(String(12), default="recent")
     mem_size: Mapped[int] = mapped_column(Integer, default=6)
+    # 书灵的召回强度：vector_k / bm25_k / rerank_n，按会话保存
+    retrieval_json: Mapped[str] = mapped_column(Text, default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -446,3 +472,121 @@ class Message(Base):
     tokens_out: Mapped[int] = mapped_column(Integer, default=0)
     model: Mapped[str] = mapped_column(String(128), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# --------------------------------------------------------------------------- #
+# M5：记账、预算、音色、提示词
+# --------------------------------------------------------------------------- #
+class UsageEvent(Base):
+    """一次真实调用的账单。**单价是调用当时的快照**，之后改价不会篡改历史。
+
+    `book_id` / `provider_id` 都是 SET NULL：删书、删供应商不能连带删账单，
+    否则「上个月花了多少」这种问题永远答不出来。
+    """
+
+    __tablename__ = "usage_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    book_id: Mapped[int | None] = mapped_column(
+        ForeignKey("books.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    kind: Mapped[str] = mapped_column(String(12), nullable=False, index=True)
+    action: Mapped[str] = mapped_column(String(24), default="", index=True)
+    provider_id: Mapped[int | None] = mapped_column(
+        ForeignKey("providers.id", ondelete="SET NULL"), nullable=True
+    )
+    model: Mapped[str] = mapped_column(String(128), default="")
+    qty: Mapped[float] = mapped_column(Float, default=0.0)
+    unit: Mapped[str] = mapped_column(String(16), default="")
+    unit_price: Mapped[float] = mapped_column(Float, default=0.0)
+    cost: Mapped[float] = mapped_column(Float, default=0.0)
+    currency: Mapped[str] = mapped_column(String(8), default="CNY")
+    ref_type: Mapped[str] = mapped_column(String(16), default="")
+    ref_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+
+
+class Budget(Base):
+    """一条预算策略。日/周/月可同时存在；`amount=0` 等于「一分钱都不许花」。
+
+    `on_exceed`：pause_all_paid | pause_kinds | free_only（默认，最温和也最省钱）。
+    """
+
+    __tablename__ = "budgets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), default="")
+    scope: Mapped[str] = mapped_column(String(8), default="global")
+    book_id: Mapped[int | None] = mapped_column(
+        ForeignKey("books.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    period: Mapped[str] = mapped_column(String(8), default="month")
+    amount: Mapped[float] = mapped_column(Float, default=0.0)
+    currency: Mapped[str] = mapped_column(String(8), default="CNY")
+    on_exceed: Mapped[str] = mapped_column(String(16), default="free_only")
+    paused_kinds_json: Mapped[str] = mapped_column(Text, default="[]")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AppSetting(Base):
+    """键值设置。放的是「用户偏好」而不是「业务数据」：保留天数、默认预生成范围等。"""
+
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class VoiceProfile(Base):
+    """音色档案：不限数量，名字用户自定义。
+
+    `provider_id` 为空 = Edge 内置音色（免费）。`entity_id` 是角色绑定的**唯一真相源**
+    （角色卡界面读写它）。克隆音色必须带 `target_model`：千问要求复刻与合成用同一模型。
+    """
+
+    __tablename__ = "voice_profiles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    book_id: Mapped[int] = mapped_column(
+        ForeignKey("books.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    role: Mapped[str] = mapped_column(String(12), default="character")
+    entity_id: Mapped[int | None] = mapped_column(
+        ForeignKey("entities.id", ondelete="SET NULL"), nullable=True
+    )
+    provider_id: Mapped[int | None] = mapped_column(
+        ForeignKey("providers.id", ondelete="SET NULL"), nullable=True
+    )
+    voice_id: Mapped[str] = mapped_column(String(128), default="")
+    target_model: Mapped[str] = mapped_column(String(128), default="")
+    speed: Mapped[float] = mapped_column(Float, default=1.0)
+    pitch: Mapped[float] = mapped_column(Float, default=0.0)
+    volume: Mapped[float] = mapped_column(Float, default=1.0)
+    clone_audio_path: Mapped[str] = mapped_column(String(300), default="")
+    clone_ref_text: Mapped[str] = mapped_column(Text, default="")
+    clone_status: Mapped[str] = mapped_column(String(12), default="")
+    clone_voice_id: Mapped[str] = mapped_column(String(128), default="")
+    preview_path: Mapped[str] = mapped_column(String(300), default="")
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False)
+    sort: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PromptTemplate(Base):
+    """内置提示词模板。`is_builtin=0` 表示用户改过；恢复默认 = 覆盖回代码里的常量。"""
+
+    __tablename__ = "prompt_templates"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), default="")
+    category: Mapped[str] = mapped_column(String(24), default="")
+    content: Mapped[str] = mapped_column(Text, default="")
+    is_builtin: Mapped[bool] = mapped_column(Boolean, default=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

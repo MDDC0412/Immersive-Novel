@@ -116,7 +116,28 @@ def test_progress_endpoints():
         assert fetched["chapter_idx"] == 1
 
 
-async def test_progress_cascades_on_book_delete():
+async def test_manual_mark_can_go_backwards():
+    """手动「读到这儿」允许把进度调回去；普通写入仍然只进不退。"""
+    await init_db()
+    async with SessionLocal() as session:
+        book_id = await _make_book(session, "进度书手动")
+        await progress_service.save_progress(session, book_id, chapter_idx=2)
+        row = await progress_service.save_progress(
+            session, book_id, chapter_idx=0, seg_id=3, mode="manual", force=True
+        )
+        assert row.chapter_idx == 0
+        assert row.seg_id == 3
+
+        # 没有 force 的普通写入不能倒退：先正常前进到 1，再写 0 应被忽略
+        row = await progress_service.save_progress(session, book_id, chapter_idx=1)
+        assert row.chapter_idx == 1
+        row = await progress_service.save_progress(session, book_id, chapter_idx=0)
+        assert row.chapter_idx == 1
+        await session.execute(delete(ReadingProgress).where(ReadingProgress.book_id == book_id))
+        await session.commit()
+
+
+async def test_progress_cascades_on_book_delete(wait_job):
     """删书时进度必须一起走（AGENTS.md §4.3：删书级联一处不许漏）。"""
     await init_db()
     async with SessionLocal() as session:
@@ -124,7 +145,9 @@ async def test_progress_cascades_on_book_delete():
         await progress_service.save_progress(session, book_id, chapter_idx=1)
 
     with TestClient(app) as client:
-        assert client.delete(f"/api/books/{book_id}").status_code == 204
+        response = client.delete(f"/api/books/{book_id}")
+        assert response.status_code == 202
+        assert wait_job(client, response.json()["job_id"])["status"] == "done"
 
     async with SessionLocal() as session:
         left = await session.get(ReadingProgress, book_id)

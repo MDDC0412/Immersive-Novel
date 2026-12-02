@@ -142,16 +142,20 @@ async def request_json(
     *,
     json: Any | None = None,
     params: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
     attempts: int = _MAX_ATTEMPTS,
 ) -> Any:
     """发出站请求并返回解析后的 JSON。
 
     可重试错误按 0.5s / 1.0s 退避重试；不可重试的错误立刻抛出。
     `attempts=1` 用于本地生图这类「一次就要几十秒、重试只会加倍等待」的调用。
+    `headers` 只给自定义 TTS 适配器用：它要带自己的鉴权头。
     """
-    headers = {"Content-Type": "application/json"}
+    merged: dict[str, str] = {"Content-Type": "application/json"}
     if spec.api_key:
-        headers["Authorization"] = f"Bearer {spec.api_key}"
+        merged["Authorization"] = f"Bearer {spec.api_key}"
+    if headers:
+        merged.update({key: value for key, value in headers.items() if value})
 
     last_error: AppError | None = None
     for attempt in range(1, max(1, attempts) + 1):
@@ -159,7 +163,7 @@ async def request_json(
             resp = await _http().request(
                 method,
                 url,
-                headers=headers,
+                headers=merged,
                 json=json,
                 params=params,
                 timeout=httpx.Timeout(spec.timeout, connect=10.0),
@@ -230,6 +234,62 @@ async def request_bytes(
             last_error = _unavailable(spec, f"下载失败（{type(exc).__name__}）")
             logger.warning(
                 "%s 下载失败（第 %d 次）：%s", _describe(spec), attempt, type(exc).__name__
+            )
+        else:
+            if resp.status_code < 400:
+                return resp.content, resp.headers.get("content-type", "")
+            last_error = _translate_status(spec, resp)
+            if not last_error.retryable:
+                raise last_error
+
+        if attempt < _MAX_ATTEMPTS:
+            await asyncio.sleep(_BACKOFF_BASE * (2 ** (attempt - 1)))
+
+    assert last_error is not None
+    raise last_error
+
+
+async def request_binary(
+    spec: ProviderSpec,
+    method: str,
+    url: str,
+    *,
+    json_body: Any | None = None,
+    params: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+    attempts: int = _MAX_ATTEMPTS,
+) -> tuple[bytes, str]:
+    """取二进制响应（TTS 的音频、图片下载）。
+
+    和 `request_json` 共用重试与错误翻译；`attempts=1` 用于 TTS 这种「重试只会让用户
+    多等一遍」的调用。
+    """
+    merged: dict[str, str] = {}
+    if json_body is not None:
+        merged["Content-Type"] = "application/json"
+    if spec.api_key:
+        merged["Authorization"] = f"Bearer {spec.api_key}"
+    if headers:
+        merged.update({key: value for key, value in headers.items() if value})
+
+    last_error: AppError | None = None
+    for attempt in range(1, max(1, attempts) + 1):
+        try:
+            resp = await _http().request(
+                method,
+                url,
+                headers=merged,
+                json=json_body,
+                params=params,
+                timeout=httpx.Timeout(spec.timeout, connect=10.0),
+            )
+        except httpx.TimeoutException:
+            last_error = _unavailable(spec, "音频请求超时")
+            logger.warning("%s 音频请求超时（第 %d 次）", _describe(spec), attempt)
+        except httpx.HTTPError as exc:
+            last_error = _unavailable(spec, f"音频请求失败（{type(exc).__name__}）")
+            logger.warning(
+                "%s 音频请求失败（第 %d 次）：%s", _describe(spec), attempt, type(exc).__name__
             )
         else:
             if resp.status_code < 400:

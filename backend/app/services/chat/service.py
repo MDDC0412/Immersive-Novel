@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Book, Chat, Message
 from app.providers import llm as llm_provider
+from app.services import prompts, usage
 from app.services import providers as provider_service
 from app.services.retrieval import service as retrieval
 from app.services.retrieval.scope import resolve_chapter_limit
@@ -40,17 +41,7 @@ REWRITE_MAX_TOKENS = 120
 # 按 token 估算记忆窗口时的粗换算：中文 1 字 ≈ 1.5 token，宁可保守
 CHARS_PER_TOKEN = 1.5
 
-SYSTEM_PROMPT = """你是一位陪读助手，帮读者理解他正在读的小说。
-
-规则：
-1. **只依据下面给出的原文片段回答**，不要编造。片段里没有的信息，就直说「原文这里没有提到」。
-2. 回答用中文，简洁克制，像一位读过这本书的朋友，不要写成论文。
-3. 引用出处时在句末标上序号，例如 `……[2]`，序号对应下面片段的编号。
-4. 陪读模式下**不要透露读者还没读到的情节**；本次已按读者的进度限制了检索范围。
-5. 如果问题是「这本书讲什么」这类全局问题，优先用片段里的概括性描述来回答。
-
-原文片段：
-{context}"""
+SYSTEM_PROMPT = prompts.builtin("chat_answer")
 
 
 @dataclass(slots=True)
@@ -102,6 +93,7 @@ async def create_chat(
     mode: str = "companion",
     mem_mode: str = "recent",
     mem_size: int = 6,
+    retrieval: dict | None = None,
 ) -> Chat:
     chat = Chat(
         book_id=book_id,
@@ -109,11 +101,27 @@ async def create_chat(
         mode=mode,
         mem_mode=mem_mode,
         mem_size=mem_size,
+        retrieval_json=json.dumps(retrieval or {}, ensure_ascii=False),
     )
     session.add(chat)
     await session.commit()
     await session.refresh(chat)
     return chat
+
+
+def retrieval_config(chat: Chat) -> dict[str, int]:
+    """读出会话的召回强度；坏数据一律回默认，别让一个脏 JSON 卡死问答。"""
+    try:
+        data = json.loads(chat.retrieval_json or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        key: int(value)
+        for key, value in data.items()
+        if key in {"vector_k", "bm25_k", "rerank_n"} and isinstance(value, int)
+    }
 
 
 async def get_chat(session: AsyncSession, chat_id: int) -> Chat | None:
@@ -218,17 +226,34 @@ async def stream_answer(
     history = await list_messages(session, chat.id, limit=200)
     window = _history_window(chat, [m for m in history if m.id != user_message.id])
 
-    spec = await provider_service.default_spec(session, "llm")
+    provider = await provider_service.default_provider(session, "llm")
+    spec = provider_service.to_spec(provider) if provider is not None else None
     outcome = StreamOutcome(degraded=[])
+
+    # 提示词从库里读：用户在「管理 → 提示词」里改过的版本立即生效
+    answer_prompt, _answer_version = await prompts.get_content(session, "chat_answer")
+    rewrite_prompt, _rewrite_version = await prompts.get_content(session, "query_rewrite")
 
     # ① 追问改写：把「他为什么那样做」补成能独立检索的一句话
     search_query = question
     if window and spec is not None:
         rewrite_started = time.perf_counter()
         try:
-            rewritten = await _rewrite(spec, window, question)
+            rewritten, rewrite_in, rewrite_out = await _rewrite(
+                spec, window, question, rewrite_prompt
+            )
             if rewritten:
                 search_query = rewritten
+            await usage.record_llm(
+                session,
+                provider,
+                action="rewrite",
+                tokens_in=rewrite_in,
+                tokens_out=rewrite_out,
+                book_id=chat.book_id,
+                ref_type="message",
+                ref_id=user_message.id,
+            )
             status, detail = "done", f"检索用：{search_query[:40]}"
         except Exception as exc:
             logger.warning("追问改写失败：%s", exc)
@@ -268,12 +293,16 @@ async def stream_answer(
         chapter_limit, scope_notes = await resolve_chapter_limit(
             session, book_id=chat.book_id, mode=chat.mode
         )
+    config = retrieval_config(chat)
     result = await retrieval.search(
         session,
         search_query,
         book_ids=search_book_ids,
         chapter_idx_max=chapter_limit,
         k=8,
+        vector_k=config.get("vector_k", 30),
+        bm25_k=config.get("bm25_k", 30),
+        rerank_n=config.get("rerank_n", 20),
     )
     outcome.degraded.extend(result.degraded)
     outcome.degraded.extend(scope_notes)
@@ -332,7 +361,7 @@ async def stream_answer(
     messages: list[dict] = [
         {
             "role": "system",
-            "content": SYSTEM_PROMPT.format(context=context or "（没有检索到相关原文）"),
+            "content": answer_prompt.format(context=context or "（没有检索到相关原文）"),
         }
     ]
     messages.extend({"role": item.role, "content": item.content} for item in window)
@@ -372,6 +401,17 @@ async def stream_answer(
 
     yield sse("citations", {"items": citation_payload(citations)})
     await _save_answer(session, chat, outcome.text, citations, result, outcome)
+    if outcome.tokens_in or outcome.tokens_out:
+        await usage.record_llm(
+            session,
+            provider,
+            action="chat",
+            tokens_in=outcome.tokens_in,
+            tokens_out=outcome.tokens_out,
+            book_id=chat.book_id,
+            ref_type="message",
+            ref_id=user_message.id,
+        )
     yield sse(
         "done",
         {
@@ -384,15 +424,15 @@ async def stream_answer(
     )
 
 
-async def _rewrite(spec, window: list[Message], question: str) -> str:
+async def _rewrite(
+    spec, window: list[Message], question: str, template: str | None = None
+) -> tuple[str, int, int]:
     """把追问补全成可独立检索的问题。失败时抛异常，由调用方降级。"""
     lines = [
         f"{'用户' if item.role == 'user' else '助手'}：{item.content[:200]}" for item in window[-6:]
     ]
-    prompt = (
-        "把下面这一轮对话里的追问补全成一个可以独立检索的完整问题。\n"
-        "只输出改写后的问题本身，不要解释、不要加引号。\n\n"
-        f"对话历史：\n{chr(10).join(lines)}\n\n用户这一句：{question}"
+    prompt = (template or prompts.builtin("query_rewrite")).format(
+        history="\n".join(lines), question=question
     )
     result = await llm_provider.chat(
         spec,
@@ -401,7 +441,7 @@ async def _rewrite(spec, window: list[Message], question: str) -> str:
         max_tokens=REWRITE_MAX_TOKENS,
         reasoning="disabled",
     )
-    return result.text.strip().strip("「」\"'")
+    return result.text.strip().strip("「」\"'"), result.tokens_in, result.tokens_out
 
 
 def _fallback_text(hits: list[retrieval.RetrievedChunk], titles: dict[int, str]) -> str:

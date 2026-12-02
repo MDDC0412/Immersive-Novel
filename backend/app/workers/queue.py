@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.errors import AppError, ErrorCode
 from app.db.models import TaskJob
+from app.services import budget as budget_service
 
 logger = logging.getLogger("novel.jobs")
 
@@ -48,6 +49,9 @@ DEFAULT_KIND_LIMITS: dict[str, int] = {
     # 生图：本地 GPU 任务，与本地 TTS 共用串行队列 + GPU 互斥。
     # 并发 1 是硬要求（AGENTS.md §2.1 / 需求 §3.9），不是调优参数。
     "image": 1,
+    # 朗读：本地 TTS 也是 GPU 任务；云端虽然能并发，但逐句合成已经够快，串行更好排查问题
+    "tts": 1,
+    "cleanup": 1,
 }
 
 
@@ -58,6 +62,27 @@ def register(kind: str, handler: Handler) -> None:
 
 def registered_kinds() -> list[str]:
     return sorted(_handlers)
+
+
+async def report(
+    session: AsyncSession,
+    job: TaskJob,
+    *,
+    progress: int | None = None,
+    stage: str | None = None,
+    detail: str | None = None,
+) -> None:
+    """处理器上报进度：任务中心按它画进度条。
+
+    只写必要字段，不碰 status；进度只增不减，避免多个阶段来回跳。
+    """
+    if progress is not None:
+        job.progress = max(job.progress or 0, max(0, min(100, int(progress))))
+    if stage is not None:
+        job.stage = stage[:16]
+    if detail is not None:
+        job.detail = detail[:300]
+    await session.commit()
 
 
 def _now() -> datetime:
@@ -176,6 +201,13 @@ class JobQueue:
         session.add(job)
         await session.commit()
         await session.refresh(job)
+        # 入队时先判一次预算：新任务直接带上暂停标记，界面上看得见
+        reason = await budget_service.job_gate(session, job)
+        if reason:
+            job.paused = True
+            job.paused_reason = reason
+            await session.commit()
+            logger.info("任务 %s（%s）因预算暂停：%s", job.id, job.kind, reason)
         return job
 
     # ------------------------------------------------------------------ #
@@ -191,12 +223,21 @@ class JobQueue:
             for _ in range(3):
                 candidate = await session.scalar(
                     select(TaskJob.id)
-                    .where(TaskJob.status == "queued")
+                    .where(TaskJob.status == "queued", TaskJob.paused.is_(False))
                     .order_by(TaskJob.priority, TaskJob.created_at, TaskJob.id)
                     .limit(1)
                 )
                 if candidate is None:
                     return None
+
+                # 预算闸门：真正的花费发生在执行时，所以领取前再判一次。
+                # 超限就把它连同同类任务一起标暂停（一次 UPDATE，不逐个跑一遍）。
+                job = await session.get(TaskJob, candidate)
+                if job is not None:
+                    reason = await budget_service.job_gate(session, job)
+                    if reason:
+                        await budget_service.apply_to_queue(session)
+                        continue
 
                 result = await session.execute(
                     update(TaskJob)
@@ -206,6 +247,9 @@ class JobQueue:
                         started_at=_now(),
                         attempts=TaskJob.attempts + 1,
                         error="",
+                        progress=0,
+                        stage="start",
+                        detail="",
                     )
                 )
                 await session.commit()
@@ -274,12 +318,18 @@ class JobQueue:
         error: str = "",
         retryable: bool = True,
     ) -> None:
+        values: dict = {
+            "status": status,
+            "error": error,
+            "retryable": retryable,
+            "finished_at": _now(),
+            "stage": status,
+            "detail": error[:300] if error else "",
+        }
+        if status == "done":
+            values["progress"] = 100
         async with self._session_factory() as session:
-            await session.execute(
-                update(TaskJob)
-                .where(TaskJob.id == job_id)
-                .values(status=status, error=error, retryable=retryable, finished_at=_now())
-            )
+            await session.execute(update(TaskJob).where(TaskJob.id == job_id).values(**values))
             await session.commit()
 
     async def _fail(self, job: TaskJob, *, message: str, retryable: bool) -> None:
@@ -290,7 +340,15 @@ class JobQueue:
                 await session.execute(
                     update(TaskJob)
                     .where(TaskJob.id == job.id)
-                    .values(status="queued", error=message, retryable=True, started_at=None)
+                    .values(
+                        status="queued",
+                        error=message,
+                        retryable=True,
+                        started_at=None,
+                        progress=0,
+                        stage="retry",
+                        detail=message[:300],
+                    )
                 )
                 await session.commit()
             logger.warning(
@@ -312,6 +370,7 @@ class JobQueue:
             if job.status in ("done", "failed", "canceled"):
                 return job
             job.status = "canceled"
+            job.stage = "canceled"
             job.finished_at = _now()
             await session.commit()
             await session.refresh(job)
@@ -330,6 +389,16 @@ class JobQueue:
             job.error = ""
             job.started_at = None
             job.finished_at = None
+            job.paused = False
+            job.paused_reason = ""
+            job.progress = 0
+            job.stage = "queued"
+            job.detail = ""
             await session.commit()
             await session.refresh(job)
+            reason = await budget_service.job_gate(session, job)
+            if reason:
+                job.paused = True
+                job.paused_reason = reason
+                await session.commit()
             return job

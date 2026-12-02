@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     # 实测《三体》索引里 chunk 合计 2.6s、embed 12.6s，而 summary 合计 609.7s。
     # 调大能把「等 LLM」的时间叠起来，但同类任务另有信号量限流（见 workers/queue.py）。
     app_job_concurrency: int = 6
+    # 预算的「日/周/月」按这个时区切分自然日 / ISO 周 / 自然月。
+    # 花费仍以 UTC 入库（AGENTS.md §2.6），只有周期边界用本地时区算。
+    app_timezone: str = "Asia/Shanghai"
 
     # ---- 鉴权 ----
     app_access_password_hash: str = ""

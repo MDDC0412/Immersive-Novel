@@ -28,6 +28,7 @@ from app.providers import embed as embed_provider
 from app.providers import rerank as rerank_provider
 from app.providers.base import ProviderSpec
 from app.services import providers as provider_service
+from app.services import usage
 from app.services.indexing import bm25
 from app.services.indexing.vector_store import vector_store
 from app.services.retrieval.fusion import DEFAULT_RRF_K, merge_rankings
@@ -193,6 +194,13 @@ async def _route_books(
     if embed_spec is not None:
         try:
             embedded = await embed_provider.embed(embed_spec, [query])
+            await usage.record_embed(
+                session,
+                await provider_service.default_provider(session, "embed"),
+                tokens=embedded.tokens,
+                action="query_route",
+                ref_type="query",
+            )
             book_hits = await vector_store.search_books(session, embedded.vectors[0], k=limit)
             if book_hits:
                 ranked_lists.append([book_id for book_id, _ in book_hits])
@@ -235,6 +243,13 @@ async def _vector_recall(
     if embed_spec is None:
         return []
     embedded = await embed_provider.embed(embed_spec, [query])
+    await usage.record_embed(
+        session,
+        await provider_service.default_provider(session, "embed"),
+        tokens=embedded.tokens,
+        action="query",
+        ref_type="query",
+    )
     query_vec = embedded.vectors[0]
 
     hits: list[tuple[int, float]] = []
@@ -276,6 +291,9 @@ async def search(
     chapter_idx_max: int | None = None,
     k: int = 8,
     use_chapter_layer: bool = True,
+    vector_k: int = PER_PATH,
+    bm25_k: int = PER_PATH,
+    rerank_n: int = RERANK_TOP,
 ) -> RetrievalResult:
     """检索入口。`book_ids=None` 表示全局模式（先路由选书）。"""
     result = RetrievalResult()
@@ -334,13 +352,14 @@ async def search(
         embed_spec=embed_spec,
         book_ids=book_ids,
         allowed=allowed,
-        depth=PER_PATH,
+        vector_k=max(1, min(200, vector_k)),
+        bm25_k=max(1, min(200, bm25_k)),
     )
     if not fused:
         return result
 
     ordered = sorted(fused.items(), key=lambda item: item[1], reverse=True)
-    top_ids = [chunk_id for chunk_id, _ in ordered[:RERANK_TOP]]
+    top_ids = [chunk_id for chunk_id, _ in ordered[: max(1, min(100, rerank_n))]]
     chunks = await _load_chunks(session, top_ids)
     final: list[tuple[int, float]] = [
         (chunk_id, fused[chunk_id]) for chunk_id in top_ids if chunk_id in chunks
@@ -362,6 +381,9 @@ async def search(
             book_ids=book_ids,
             allowed=allowed,
             baseline=final[0][1],
+            vector_k=vector_k,
+            bm25_k=bm25_k,
+            rerank_n=rerank_n,
         )
         if wider:
             final, chunks, fused = wider
@@ -379,7 +401,8 @@ async def _recall(
     embed_spec: ProviderSpec | None,
     book_ids: list[int],
     allowed: list[int] | None,
-    depth: int,
+    vector_k: int,
+    bm25_k: int,
 ) -> tuple[dict[int, float], list[str]]:
     """跑三路并融合。每一路都记一条轨迹。"""
     ranked_lists: list[list[int]] = []
@@ -396,7 +419,7 @@ async def _recall(
                 embed_spec=embed_spec,
                 book_ids=book_ids,
                 allowed=allowed,
-                limit=depth,
+                limit=vector_k,
             )
             step.detail = f"{len(ranked)} 条"
             if ranked:
@@ -414,7 +437,7 @@ async def _recall(
                 kind=kind,
                 book_ids=book_ids,
                 allowed=allowed,
-                limit=depth,
+                limit=bm25_k,
             )
             step.detail = f"{len(ranked)} 条"
             if ranked:
@@ -467,9 +490,15 @@ async def _rerank(
     spec: ProviderSpec,
     candidates: list[tuple[int, float, str]],
 ) -> list[tuple[int, float]]:
-    del session
     result = await rerank_provider.rerank(
         spec, query, [text for _, _, text in candidates], top_n=len(candidates)
+    )
+    await usage.record_rerank(
+        session,
+        await provider_service.default_provider(session, "rerank"),
+        requests=1,
+        action="rerank",
+        ref_type="query",
     )
     return [
         (candidates[hit.index][0], hit.score)
@@ -487,6 +516,9 @@ async def _expand(
     book_ids: list[int],
     allowed: list[int] | None,
     baseline: float,
+    vector_k: int,
+    bm25_k: int,
+    rerank_n: int,
 ) -> tuple[list[tuple[int, float]], dict[int, Chunk], dict[int, float]] | None:
     """低分扩召回：候选放大三倍再搜一遍，只有更好才采用。"""
     async with _stage(result.steps, "expand", "最低分偏低，扩大候选再试一次") as step:
@@ -497,7 +529,8 @@ async def _expand(
             embed_spec=embed_spec,
             book_ids=book_ids,
             allowed=allowed,
-            depth=PER_PATH * EXPAND_FACTOR,
+            vector_k=min(200, vector_k * EXPAND_FACTOR),
+            bm25_k=min(200, bm25_k * EXPAND_FACTOR),
         )
         if not wider:
             step.status = "skipped"
@@ -505,7 +538,7 @@ async def _expand(
             return None
 
         wide_top = sorted(wider.items(), key=lambda item: item[1], reverse=True)[
-            : RERANK_TOP * EXPAND_FACTOR
+            : min(100, rerank_n * EXPAND_FACTOR)
         ]
         wide_chunks = await _load_chunks(session, [chunk_id for chunk_id, _ in wide_top])
         spec = await provider_service.default_spec(session, "rerank")

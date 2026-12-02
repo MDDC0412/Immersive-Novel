@@ -1,22 +1,56 @@
-"""朗读接口：章节朗读单元、按需合成音频。"""
+"""朗读接口：章节朗读单元、按需合成音频、逐句纠正。"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError, ErrorCode
-from app.db.models import Utterance
+from app.db.models import Entity, Utterance, VoiceProfile
 from app.db.session import get_session
-from app.schemas.speech import ChapterSpeech, UtteranceOut
+from app.schemas.speech import ChapterSpeech, SpeechPrefetchIn, SpeechPrefetchOut, UtteranceOut
+from app.schemas.voices import UtteranceUpdate
 from app.services import library
+from app.services.tts import prefetch as tts_prefetch
 from app.services.tts import service as tts
+from app.services.tts import voices as voice_service
 
 router = APIRouter(prefix="/api", tags=["speech"])
 
+_MEDIA = {"mp3": "audio/mpeg", "wav": "audio/wav", "m4a": "audio/mp4"}
 
-def _to_out(item: Utterance) -> UtteranceOut:
+
+async def _name_maps(session: AsyncSession, book_id: int) -> tuple[dict[int, str], dict[int, str]]:
+    speaker_rows = await session.execute(
+        select(Entity.id, Entity.canonical_name).where(Entity.book_id == book_id)
+    )
+    voice_rows = await session.execute(
+        select(VoiceProfile.id, VoiceProfile.name).where(VoiceProfile.book_id == book_id)
+    )
+    return dict(speaker_rows.all()), dict(voice_rows.all())
+
+
+def _to_out(
+    item: Utterance,
+    speakers: dict[int, str],
+    profile: VoiceProfile,
+    *,
+    mode: str,
+) -> UtteranceOut:
+    engine = (
+        "browser"
+        if voice_service.is_browser(profile)
+        else ("provider" if profile.provider_id else "edge")
+    )
+    # 浏览器音色只能由浏览器朗读，绝不给服务端按需合成地址。
+    # 服务端音色即使还没合成，也要给地址，否则前端会退回系统默认女声。
+    audio_url = (
+        f"/api/utterances/{item.id}/audio"
+        if item.id and mode == "edge" and engine != "browser"
+        else None
+    )
     return UtteranceOut(
         id=item.id,
         idx=item.idx,
@@ -27,17 +61,31 @@ def _to_out(item: Utterance) -> UtteranceOut:
         char_end=item.char_end,
         duration_ms=item.duration_ms,
         ready=bool(item.audio_path),
-        audio_url=f"/api/utterances/{item.id}/audio" if item.audio_path else None,
+        audio_url=audio_url,
+        speaker_id=item.speaker_id,
+        speaker_name=speakers.get(item.speaker_id or -1, ""),
+        voice_profile_id=profile.id,
+        voice_name=profile.name,
+        engine=engine,
+        browser_voice=voice_service.browser_voice(profile),
     )
 
 
-def _wrap(chapter_id: int, items: list[Utterance]) -> ChapterSpeech:
-    voice = items[0].voice if items else ""
+async def _wrap(
+    session: AsyncSession, book_id: int, chapter_id: int, items: list[Utterance]
+) -> ChapterSpeech:
+    speakers, _voices = await _name_maps(session, book_id)
+    mode = await tts.mode(session)
+    profiles = await voice_service.ensure_defaults(session, book_id)
+    resolved = {
+        item.id: await voice_service.resolve_for_utterance(session, item, profiles)
+        for item in items
+    }
     return ChapterSpeech(
         chapter_id=chapter_id,
-        mode=tts.mode(),
-        voice=voice,
-        utterances=[_to_out(item) for item in items],
+        mode=mode,
+        voice=items[0].voice if items else "",
+        utterances=[_to_out(item, speakers, resolved[item.id], mode=mode) for item in items],
     )
 
 
@@ -49,7 +97,7 @@ async def prepare_speech(
     chapter = await library.get_chapter(session, book_id, idx)
     segments = await library.get_segments(session, chapter.id)
     items = await tts.prepare_chapter(session, chapter, segments)
-    return _wrap(chapter.id, items)
+    return await _wrap(session, book_id, chapter.id, items)
 
 
 @router.get("/books/{book_id}/chapters/{idx}/speech", response_model=ChapterSpeech)
@@ -58,7 +106,7 @@ async def get_speech(
 ) -> ChapterSpeech:
     chapter = await library.get_chapter(session, book_id, idx)
     items = await tts.list_utterances(session, chapter.id)
-    return _wrap(chapter.id, items)
+    return await _wrap(session, book_id, chapter.id, items)
 
 
 @router.get("/utterances/{utterance_id}/audio")
@@ -71,4 +119,58 @@ async def get_audio(
         raise AppError(ErrorCode.NOT_FOUND, "这句话不存在", status_code=404)
 
     target = await tts.ensure_audio(session, item)
-    return FileResponse(target, media_type="audio/mpeg", filename=f"{item.idx}.mp3")
+    media = _MEDIA.get(item.audio_format, "audio/mpeg")
+    return FileResponse(target, media_type=media, filename=f"{item.idx}.{item.audio_format}")
+
+
+@router.patch("/utterances/{utterance_id}", response_model=UtteranceOut)
+async def patch_utterance(
+    utterance_id: int,
+    payload: UtteranceUpdate,
+    session: AsyncSession = Depends(get_session),
+) -> UtteranceOut:
+    """手动纠正某句的说话人 / 音色；改完这句的缓存音频会作废，下次播放重合成。"""
+    item = await session.get(Utterance, utterance_id)
+    if item is None:
+        raise AppError(ErrorCode.NOT_FOUND, "这句话不存在。", status_code=404)
+    fields = payload.model_dump(exclude_unset=True)
+    if not fields:
+        raise AppError(ErrorCode.BAD_REQUEST, "没有要改的字段。", status_code=400)
+
+    await tts.correct_utterance(session, item, fields=fields)
+    speakers, _voices = await _name_maps(session, item.book_id)
+    profiles = await voice_service.ensure_defaults(session, item.book_id)
+    profile = await voice_service.resolve_for_utterance(session, item, profiles)
+    return _to_out(item, speakers, profile, mode=await tts.mode(session))
+
+
+@router.post("/books/{book_id}/speech/prefetch", response_model=SpeechPrefetchOut)
+async def prefetch_speech(
+    book_id: int,
+    payload: SpeechPrefetchIn,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+) -> SpeechPrefetchOut:
+    """按范围把整章朗读任务排进队列。
+
+    超过 5 章必须带 `risk_ack="我已知晓风险"`，否则 409：前端强确认只是第一道，
+    后端也得挡住直接调接口的误操作。
+    """
+    queue = getattr(request.app.state, "jobs", None)
+    if queue is None:
+        raise AppError(
+            ErrorCode.PROVIDER_UNAVAILABLE,
+            "任务队列还没启动，稍后再试。",
+            status_code=503,
+        )
+    result = await tts_prefetch.prefetch(
+        session,
+        queue,
+        book_id,
+        scope=payload.scope,
+        next_n=payload.next_n,
+        chapter_from=payload.chapter_from,
+        chapter_to=payload.chapter_to,
+        risk_ack=payload.risk_ack,
+    )
+    return SpeechPrefetchOut(**result)

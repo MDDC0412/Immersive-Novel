@@ -134,6 +134,8 @@ def to_out(provider: Provider) -> ProviderOut:
         max_output_tokens=max_output_tokens,
         pricing=_loads(provider.pricing_json),
         capabilities=_loads(provider.capabilities_json),
+        cost_class=provider.cost_class or "unknown",
+        adapter=_loads(provider.extra_json).get("adapter") or {},
         last_check=check,
         created_at=provider.created_at,
     )
@@ -222,13 +224,15 @@ async def create_provider(session: AsyncSession, data: ProviderIn) -> Provider:
         model=data.model.strip(),
         extra_json=json.dumps(
             _merge_limits(
-                {},
+                {"adapter": data.adapter} if data.adapter else {},
                 context_window=data.context_window,
                 max_output_tokens=data.max_output_tokens,
-            )
+            ),
+            ensure_ascii=False,
         ),
         pricing_json=json.dumps(data.pricing, ensure_ascii=False),
         capabilities_json=json.dumps(data.capabilities, ensure_ascii=False),
+        cost_class=data.cost_class,
         is_default=make_default,
     )
     session.add(provider)
@@ -263,6 +267,8 @@ async def update_provider(
         provider.pricing_json = json.dumps(fields["pricing"], ensure_ascii=False)
     if "capabilities" in fields and fields["capabilities"] is not None:
         provider.capabilities_json = json.dumps(fields["capabilities"], ensure_ascii=False)
+    if fields.get("cost_class"):
+        provider.cost_class = fields["cost_class"]
     # 能力上限：传 null 或不传 = 不动，显式传数字才写
     if any(key in fields and fields[key] is not None for key in _LIMIT_KEYS):
         provider.extra_json = json.dumps(
@@ -272,6 +278,10 @@ async def update_provider(
                 max_output_tokens=fields.get("max_output_tokens"),
             )
         )
+    if "adapter" in fields and fields["adapter"] is not None:
+        extra = _loads(provider.extra_json)
+        extra["adapter"] = fields["adapter"]
+        provider.extra_json = json.dumps(extra, ensure_ascii=False)
     if fields.get("is_default"):
         await _clear_default(session, provider.kind, keep_id=provider.id)
         provider.is_default = True

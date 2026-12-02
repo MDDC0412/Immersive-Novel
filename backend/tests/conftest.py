@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import os
 import tempfile
+import time
+
+import pytest
 
 # 必须在导入 app.config 之前设置——settings 在模块导入时就固化了路径
 os.environ["APP_DATA_DIR"] = tempfile.mkdtemp(prefix="novel-test-")
@@ -30,3 +33,22 @@ for _name in (
     "SEED_IMAGE_MODEL",
 ):
     os.environ[_name] = ""
+
+
+@pytest.fixture
+def wait_job():
+    """等一个后台任务落终态；删书之类的接口现在返回 202 + job_id。"""
+
+    def _wait(client, job_id: int, timeout: float = 20.0) -> dict:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            response = client.get(f"/api/jobs/{job_id}")
+            if response.status_code != 200:
+                raise AssertionError(f"任务 {job_id} 查询失败：{response.text}")
+            body = response.json()
+            if body["status"] in ("done", "failed", "canceled"):
+                return body
+            time.sleep(0.05)
+        raise AssertionError(f"任务 {job_id} 超时未完成")
+
+    return _wait

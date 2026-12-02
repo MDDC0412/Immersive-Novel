@@ -82,7 +82,7 @@ async def _indexed_book(session, title: str) -> int:
     return book.id
 
 
-async def test_delete_book_clears_everything():
+async def test_delete_book_clears_everything(wait_job):
     await init_db()
     async with SessionLocal() as session:
         book_id = await _indexed_book(session, "级联书")
@@ -100,7 +100,9 @@ async def test_delete_book_clears_everything():
         assert book_id in vector_store.cached_books()
 
     with TestClient(app) as client:
-        assert client.delete(f"/api/books/{book_id}").status_code == 204
+        response = client.delete(f"/api/books/{book_id}")
+        assert response.status_code == 202
+        assert wait_job(client, response.json()["job_id"])["status"] == "done"
 
     async with SessionLocal() as session:
         # ① 数据库行全清
@@ -152,7 +154,7 @@ async def test_delete_book_clears_everything():
     assert not (paths.images_dir() / str(book_id)).exists()
 
 
-async def test_delete_book_is_one_action_not_two():
+async def test_delete_book_is_one_action_not_two(wait_job):
     """删书只需要一次调用：索引与原文都跟着走，不要求用户「先删索引再删书」。"""
     await init_db()
     async with SessionLocal() as session:
@@ -163,7 +165,9 @@ async def test_delete_book_is_one_action_not_two():
         assert before and before > 0
 
     with TestClient(app) as client:
-        assert client.delete(f"/api/books/{book_id}").status_code == 204
+        response = client.delete(f"/api/books/{book_id}")
+        assert response.status_code == 202
+        assert wait_job(client, response.json()["job_id"])["status"] == "done"
         assert client.get(f"/api/books/{book_id}/index/status").status_code == 404
 
     async with SessionLocal() as session:

@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import paths
 from app.core.errors import AppError, ErrorCode
-from app.db.models import Book, Chapter, ImageAsset, ReadingProgress, Scene
+from app.db.models import Book, Chapter, ChapterSummary, ImageAsset, ReadingProgress, Scene
 from app.db.session import get_session
 from app.schemas.images import (
     CastMemberOut,
@@ -92,12 +92,22 @@ async def list_scenes(
     items = await scene_service.list_for_chapter(session, chapter.id)
     casts = await cast_service.resolve_casts(session, book_id, items)
     state = await image_service.current_provider(session)
+    has_summary = await session.get(ChapterSummary, chapter.id) is not None
+    if has_summary and items:
+        source: str = "llm"
+    elif items:
+        source = "rule"
+    else:
+        source = "none"
     return SceneListOut(
         book_id=book_id,
         chapter_idx=chapter.idx,
         chapter_title=chapter.title,
         provider=_provider_out(state),
         scenes=[_to_out(item, casts.get(item.id, [])) for item in items],
+        has_summary=has_summary,
+        scene_source=source,  # type: ignore[arg-type]
+        char_count=chapter.char_count or 0,
     )
 
 
@@ -214,6 +224,7 @@ async def prefetch(
         current = progress.chapter_idx if progress is not None else 0
         targets = [idx for idx in (current, current + 1) if idx <= last]
 
+    stats: dict[str, int] = {}
     jobs, skipped = await image_service.prefetch_chapters(
         session,
         get_queue(request),
@@ -225,11 +236,19 @@ async def prefetch(
         aspect_ratio=payload.aspect_ratio,
         upscale=payload.upscale,
         tier=payload.tier,
+        stats=stats,
     )
     by_priority = Counter(str(job.priority) for job in jobs)
     detail = ""
     if not jobs:
-        detail = "没有需要生成的图（可能这一章场景不足、已经生成过，或每章张数设为 0）。"
+        reasons: list[str] = []
+        if stats.get("max_zero"):
+            reasons.append("每章张数设为 0")
+        if stats.get("no_scene"):
+            reasons.append(f"{stats['no_scene']} 章没有场景")
+        if stats.get("already"):
+            reasons.append(f"{stats['already']} 张已经就绪或在队列里")
+        detail = "没有入队：" + "；".join(reasons) if reasons else "没有需要生成的图。"
     return PrefetchResult(
         enqueued=len(jobs),
         skipped_chapters=skipped,

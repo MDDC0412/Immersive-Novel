@@ -80,6 +80,17 @@ def test_prepare_speech_creates_utterances(client):
     assert segment["text"][first["char_start"] : first["char_end"]] == first["text"]
 
 
+def test_prepare_speech_gives_on_demand_audio_url(client, monkeypatch):
+    """即使还没合成，也要给前端按需合成地址；否则会退回浏览器系统女声。"""
+    monkeypatch.setattr(edge, "available", lambda: True)
+    book_id = _upload(client, "ondemand")
+    body = client.post(f"/api/books/{book_id}/chapters/0/speech").json()
+    assert body["mode"] == "edge"
+    first = body["utterances"][0]
+    assert first["ready"] is False
+    assert first["audio_url"] == f"/api/utterances/{first['id']}/audio"
+
+
 def test_prepare_speech_is_idempotent(client):
     book_id = _upload(client, "idem")
     first = client.post(f"/api/books/{book_id}/chapters/0/speech").json()

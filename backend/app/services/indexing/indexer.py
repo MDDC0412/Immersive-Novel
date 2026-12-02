@@ -34,6 +34,7 @@ from app.db.models import (
 )
 from app.providers import embed as embed_provider
 from app.providers.llm import ReasoningLevel
+from app.services import prompts, usage
 from app.services import providers as provider_service
 from app.services.images import scenes as scene_service
 from app.services.indexing import bm25
@@ -41,7 +42,7 @@ from app.services.indexing.chunk import DEFAULT_TARGET_CHARS, STRATEGIES, Unit, 
 from app.services.indexing.summarize import summarize_book, summarize_chapter
 from app.services.indexing.vector_store import vector_store
 from app.workers.cpu import run_cpu
-from app.workers.queue import JobQueue, register
+from app.workers.queue import JobQueue, register, report
 
 logger = logging.getLogger("novel.indexing")
 
@@ -154,11 +155,25 @@ async def handle_chunk(session: AsyncSession, job: TaskJob) -> None:
         return
 
     strategy = book.chunk_strategy if book.chunk_strategy in STRATEGIES else "recursive"
+    await report(
+        session,
+        job,
+        progress=5,
+        stage="split",
+        detail=f"第 {chapter.idx + 1} 章：切块中（{len(segments)} 段）",
+    )
     drafts, warnings = await run_cpu(
         _split_chapter_cpu,
         [(segment.text, segment.idx) for segment in segments],
         strategy,
         DEFAULT_TARGET_CHARS,
+    )
+    await report(
+        session,
+        job,
+        progress=80,
+        stage="save",
+        detail=f"第 {chapter.idx + 1} 章：写入 {len(drafts)} 块",
     )
 
     await session.execute(delete(Chunk).where(Chunk.chapter_id == chapter.id))
@@ -189,7 +204,8 @@ async def handle_embed(session: AsyncSession, job: TaskJob) -> None:
     if chapter is None:
         raise AppError(ErrorCode.NOT_FOUND, "要向量化的那一章不存在。", status_code=404)
 
-    spec = await provider_service.default_spec(session, "embed")
+    provider = await provider_service.default_provider(session, "embed")
+    spec = provider_service.to_spec(provider) if provider is not None else None
     if spec is None:
         raise AppError(
             ErrorCode.CAPABILITY_MISSING,
@@ -200,8 +216,18 @@ async def handle_embed(session: AsyncSession, job: TaskJob) -> None:
     # 并发起来之后，向量化可能抢在分块前面跑（两者都是同一优先级）：
     # 那时这一章还没有块，直接返回就等于「假装做完了」，界面上会一直显示 0/N。
     # 所以先等分块任务跑完，再确认到底有没有块。
+    await report(session, job, progress=5, stage="wait", detail=f"第 {chapter.idx + 1} 章：等分块")
     await _wait_for_chapter_chunks(session, chapter.id)
 
+    total = int(
+        await session.scalar(
+            select(func.count(Chunk.id))
+            .outerjoin(ChunkVector, ChunkVector.chunk_id == Chunk.id)
+            .where(Chunk.chapter_id == chapter.id, ChunkVector.chunk_id.is_(None))
+        )
+        or 0
+    )
+    done = 0
     missing_batches = 0
     while missing_batches < MAX_EMBED_LOOPS:
         missing = (
@@ -222,7 +248,23 @@ async def handle_embed(session: AsyncSession, job: TaskJob) -> None:
             [(chunk_id, vec) for (chunk_id, _), vec in zip(missing, embedded.vectors, strict=True)],
             model=spec.model,
         )
+        await usage.record_embed(
+            session,
+            provider,
+            tokens=embedded.tokens,
+            book_id=chapter.book_id,
+            ref_type="chapter",
+            ref_id=chapter.id,
+        )
         missing_batches += 1
+        done += len(missing)
+        await report(
+            session,
+            job,
+            progress=10 + int(85 * done / total) if total else 95,
+            stage="embed",
+            detail=f"第 {chapter.idx + 1} 章：{done}/{total or len(missing)} 块",
+        )
         logger.info("第 %s 章向量化 %d 块（%d tokens）", chapter.idx, len(missing), embedded.tokens)
 
     if missing_batches >= MAX_EMBED_LOOPS:
@@ -241,6 +283,7 @@ async def handle_bm25(session: AsyncSession, job: TaskJob) -> None:
         raise AppError(ErrorCode.NOT_FOUND, "要建倒排的那本书不存在。", status_code=404)
 
     # 和向量化同理：倒排依赖分块，并发下可能抢跑
+    await report(session, job, progress=5, stage="wait", detail="等待分块完成")
     for _ in range(_WAIT_ROUNDS):
         pending = int(
             await session.scalar(
@@ -258,7 +301,9 @@ async def handle_bm25(session: AsyncSession, job: TaskJob) -> None:
             break
         await asyncio.sleep(_WAIT_SECONDS)
 
+    await report(session, job, progress=30, stage="index", detail="重建词级与 bigram 倒排")
     rows = await bm25.index_book(session, book_id)
+    await report(session, job, progress=90, stage="idf", detail=f"倒排 {rows} 行，重算 IDF")
     logger.info("书 %s 倒排完成：%d 行", book_id, rows)
 
 
@@ -274,7 +319,8 @@ async def handle_summary(session: AsyncSession, job: TaskJob) -> None:
     if book is None:
         raise AppError(ErrorCode.NOT_FOUND, "这一章所属的书不存在。", status_code=404)
 
-    spec = await provider_service.default_spec(session, "llm")
+    provider = await provider_service.default_provider(session, "llm")
+    spec = provider_service.to_spec(provider) if provider is not None else None
     if spec is None:
         raise AppError(
             ErrorCode.CAPABILITY_MISSING,
@@ -282,16 +328,34 @@ async def handle_summary(session: AsyncSession, job: TaskJob) -> None:
             retryable=False,
         )
 
+    prompt_text, prompt_version = await prompts.get_content(session, "chapter_summary")
     segments = list(
         await session.scalars(
             select(Segment).where(Segment.chapter_id == chapter.id).order_by(Segment.idx)
         )
     )
+    await report(
+        session,
+        job,
+        progress=10,
+        stage="llm",
+        detail=f"第 {chapter.idx + 1} 章：调用模型中（{len(segments)} 段）",
+    )
+
     result = await summarize_chapter(
         spec,
         chapter.title,
         [(segment.idx, segment.text) for segment in segments],
         reasoning=_reasoning_of(job),
+        system_prompt=prompt_text,
+    )
+
+    await report(
+        session,
+        job,
+        progress=85,
+        stage="save",
+        detail=f"第 {chapter.idx + 1} 章：写入摘要与场景",
     )
 
     payload = {
@@ -314,6 +378,9 @@ async def handle_summary(session: AsyncSession, job: TaskJob) -> None:
         "model": result.model,
         "tokens_in": result.tokens_in,
         "tokens_out": result.tokens_out,
+        # 记下用的是哪一版提示词：以后改坏了能追溯是哪版生成的
+        "prompt_key": "chapter_summary",
+        "prompt_version": prompt_version,
     }
 
     existing = await session.get(ChapterSummary, chapter.id)
@@ -325,6 +392,16 @@ async def handle_summary(session: AsyncSession, job: TaskJob) -> None:
 
     await _merge_entities(session, book.id, chapter.id, result.entities, result.aliases)
     await session.commit()
+    await usage.record_llm(
+        session,
+        provider,
+        action="summary",
+        tokens_in=result.tokens_in,
+        tokens_out=result.tokens_out,
+        book_id=book.id,
+        ref_type="chapter",
+        ref_id=chapter.id,
+    )
     # M4：摘要里带回来的场景立刻落成 scenes 行，阅读器打开这一章就有场景卡
     await scene_service.sync_chapter(session, chapter.id)
     logger.info(
@@ -391,11 +468,15 @@ async def handle_book_summary(session: AsyncSession, job: TaskJob) -> None:
     if book is None:
         raise AppError(ErrorCode.NOT_FOUND, "要写梗概的那本书不存在。", status_code=404)
 
-    spec = await provider_service.default_spec(session, "llm")
+    provider = await provider_service.default_provider(session, "llm")
+    spec = provider_service.to_spec(provider) if provider is not None else None
     if spec is None:
         raise AppError(
             ErrorCode.CAPABILITY_MISSING, "没有配置 LLM，跳过全书梗概。", retryable=False
         )
+
+    prompt_text, _prompt_version = await prompts.get_content(session, "book_summary")
+    await report(session, job, progress=5, stage="wait", detail="等待章节摘要")
 
     # 同样要等：梗概由「各章摘要」拼出来，摘要还在排队时直接跑必然报「没有摘要」
     for _ in range(_WAIT_ROUNDS):
@@ -416,23 +497,48 @@ async def handle_book_summary(session: AsyncSession, job: TaskJob) -> None:
             ErrorCode.CAPABILITY_MISSING, "还没有任何章节摘要，无法生成全书梗概。", retryable=False
         )
 
+    await report(session, job, progress=30, stage="llm", detail="调用模型写全书梗概")
     summary, chat_result = await summarize_book(
         spec,
         book.title,
         [(int(idx), text) for idx, text in rows],
         reasoning=_reasoning_of(job),
+        system_prompt=prompt_text,
     )
     book.book_summary = summary
+    await report(session, job, progress=70, stage="vector", detail="梗概写完，计算书级向量")
 
     # 书级向量：没有 Embedding 就只存梗概，全局模式会退化为纯关键词路由
-    embed_spec = await provider_service.default_spec(session, "embed")
+    embed_provider_row = await provider_service.default_provider(session, "embed")
+    embed_spec = (
+        provider_service.to_spec(embed_provider_row) if embed_provider_row is not None else None
+    )
     if embed_spec is not None and summary:
         embedded = await embed_provider.embed(embed_spec, [summary])
         blob, _ = vector_store.pack(embedded.vectors[0])
         book.book_summary_vec = blob
         book.book_summary_dim = embedded.dim
+        await usage.record_embed(
+            session,
+            embed_provider_row,
+            tokens=embedded.tokens,
+            action="book_summary",
+            book_id=book.id,
+            ref_type="book",
+            ref_id=book.id,
+        )
 
     await session.commit()
+    await usage.record_llm(
+        session,
+        provider,
+        action="book_summary",
+        tokens_in=chat_result.tokens_in,
+        tokens_out=chat_result.tokens_out,
+        book_id=book.id,
+        ref_type="book",
+        ref_id=book.id,
+    )
     logger.info("全书梗概完成（%d/%d tokens）", chat_result.tokens_in, chat_result.tokens_out)
 
 

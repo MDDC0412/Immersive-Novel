@@ -102,14 +102,55 @@ async def rebuild_chapter(session: AsyncSession, chapter: Chapter) -> None:
     await session.commit()
 
 
-async def ensure_audio(session: AsyncSession, utterance: Utterance) -> Path:
-    """拿到这句的音频；没有就合成并缓存。失败抛 PROVIDER_UNAVAILABLE。"""
-    if utterance.audio_path:
-        cached = paths.data_dir() / utterance.audio_path
-        if cached.exists():
-            return cached
+def _chapter_audio_dir(utterance: Utterance) -> Path:
+    return paths.audio_dir() / str(utterance.book_id) / str(utterance.chapter_id)
 
-    profile = await voices.resolve_for_utterance(session, utterance)
+
+def _audio_stem(utterance: Utterance, signature: str) -> str:
+    """音频文件主名：`<idx>-<音色指纹>`，指纹让「换音色」自动等于「缓存失效」。"""
+    return f"{utterance.idx}-{signature}"
+
+
+def cached_audio_path(utterance: Utterance, signature: str) -> Path | None:
+    """这句在**当前音色指纹**下有可用音频才返回路径。
+
+    `<idx>.mp3` 是旧实现留下的文件名，不知道是哪个音色合成的，一律视为失配。
+    """
+    if not utterance.audio_path:
+        return None
+    path = paths.data_dir() / utterance.audio_path
+    if path.stem != _audio_stem(utterance, signature):
+        return None
+    return path if path.exists() else None
+
+
+def _drop_audio_files(utterance: Utterance, keep: Path | None = None) -> None:
+    """删掉这句在磁盘上的所有音频变体（旧命名与其它音色指纹都算）。"""
+    directory = _chapter_audio_dir(utterance)
+    if not directory.exists():
+        return
+    prefix = f"{utterance.idx}-"
+    for candidate in directory.glob(f"{utterance.idx}*"):
+        if keep is not None and candidate == keep:
+            continue
+        if candidate.stem == str(utterance.idx) or candidate.stem.startswith(prefix):
+            candidate.unlink(missing_ok=True)
+
+
+async def ensure_audio(
+    session: AsyncSession,
+    utterance: Utterance,
+    *,
+    profile: VoiceProfile | None = None,
+) -> Path:
+    """拿到这句在**当前音色**下的音频；没有就合成并缓存。失败抛 PROVIDER_UNAVAILABLE。
+
+    为什么不能只看 `audio_path` 存不存在：音色换过以后，旧文件还是上一个音色合成的。
+    之前只判断文件在不在，导致「旁白换成云端克隆音色，播放还是 Edge 男声」——
+    音频缓存必须跟着音色作废，否则用户怎么切都听不到新声音。
+    """
+    if profile is None:
+        profile = await voices.resolve_for_utterance(session, utterance)
     if voices.is_browser(profile):
         raise AppError(
             ErrorCode.BAD_REQUEST,
@@ -117,6 +158,15 @@ async def ensure_audio(session: AsyncSession, utterance: Utterance) -> Path:
             retryable=False,
             status_code=400,
         )
+
+    provider = await voices.provider_of(session, profile)
+    signature = voices.profile_signature(profile, provider)
+    cached = cached_audio_path(utterance, signature)
+    if cached is not None:
+        return cached
+
+    # 指纹不匹配 = 旧音频是别的音色/模型/语速合成的：先作废，再去请求
+    _drop_audio(utterance)
     try:
         result = await voices.synthesize(
             session,
@@ -132,15 +182,13 @@ async def ensure_audio(session: AsyncSession, utterance: Utterance) -> Path:
         await session.commit()
         raise
 
-    target_dir = paths.audio_dir() / str(utterance.book_id) / str(utterance.chapter_id)
+    target_dir = _chapter_audio_dir(utterance)
     target_dir.mkdir(parents=True, exist_ok=True)
     extension = voices.media_extension(result.content_type)
-    target = target_dir / f"{utterance.idx}{extension}"
-    # 换音色后扩展名可能从 mp3 变 wav：把旧文件删掉，别留两份
-    for stale in target_dir.glob(f"{utterance.idx}.*"):
-        if stale != target:
-            stale.unlink(missing_ok=True)
+    target = target_dir / f"{_audio_stem(utterance, signature)}{extension}"
     target.write_bytes(result.audio)
+    # 换音色后扩展名可能从 mp3 变 wav：把同 idx 的其它文件删掉，别留两份
+    _drop_audio_files(utterance, keep=target)
 
     utterance.audio_path = paths.rel_to_data(target)
     utterance.audio_format = extension.lstrip(".")
@@ -149,7 +197,7 @@ async def ensure_audio(session: AsyncSession, utterance: Utterance) -> Path:
     # 不把「自动解析出的音色」写成强制绑定：换默认旁白后，老句子要能跟着换
     if utterance.voice_manual:
         utterance.voice_profile_id = profile.id
-    utterance.voice = profile.voice_id
+    utterance.voice = voices.effective_voice(profile)
     utterance.status = "ready"
     await session.commit()
     return target
@@ -201,11 +249,10 @@ async def correct_utterance(
 
 
 def _drop_audio(utterance: Utterance) -> None:
-    if not utterance.audio_path:
-        return
-    target = paths.data_dir() / utterance.audio_path
-    target.unlink(missing_ok=True)
+    """作废这句的音频：磁盘文件与数据库字段一起清，避免「文件没了路径还在」。"""
+    _drop_audio_files(utterance)
     utterance.audio_path = None
-    utterance.status = "pending"
-    utterance.duration_ms = None
+    utterance.audio_format = "mp3"
     utterance.audio_bytes = 0
+    utterance.duration_ms = None
+    utterance.status = "pending"

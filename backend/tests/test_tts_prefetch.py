@@ -25,8 +25,9 @@ from app.db.models import (
     VoiceProfile,
 )
 from app.db.session import SessionLocal, init_db
+from app.services import library
 from app.services import settings as setting_service
-from app.services.tts import prefetch, retention
+from app.services.tts import edge, prefetch, retention, voices
 from app.services.tts import service as tts_service
 from app.workers.queue import JobQueue
 
@@ -237,7 +238,7 @@ async def test_handle_tts_synthesizes_all_sentences(monkeypatch):
         chapter = chapters[0]
         seen: list[int] = []
 
-        async def fake_ensure(session, utterance):
+        async def fake_ensure(session, utterance, **kwargs):
             seen.append(utterance.idx)
             utterance.audio_path = (
                 f"audio/{utterance.book_id}/{utterance.chapter_id}/{utterance.idx}.mp3"
@@ -251,6 +252,53 @@ async def test_handle_tts_synthesizes_all_sentences(monkeypatch):
         await prefetch.handle_tts(session, job)
 
     assert seen == [0, 1]
+
+
+async def test_ensure_audio_replaces_audio_from_another_voice(monkeypatch):
+    """换音色后旧音频必须作废：文件名带音色指纹，旧命名的文件一律视为失配。"""
+    async with SessionLocal() as session:
+        chapters = await _book_with_chapters(session, count=1)
+        chapter = chapters[0]
+        segments = await library.get_segments(session, chapter.id)
+        items = await tts_service.prepare_chapter(session, chapter, segments)
+        item = items[0]
+
+        # 模拟旧实现留下的音频：文件名只有 idx，不知道是哪个音色合成的
+        directory = paths.audio_dir() / str(chapter.book_id) / str(chapter.id)
+        directory.mkdir(parents=True, exist_ok=True)
+        old = directory / f"{item.idx}.mp3"
+        old.write_bytes(b"old")
+        item.audio_path = paths.rel_to_data(old)
+        item.audio_format = "mp3"
+        item.status = "ready"
+        item.voice = edge.DEFAULT_VOICE
+        await session.commit()
+
+        calls: list[str] = []
+
+        async def fake_synth(text: str, voice: str = "", rate: str = "+0%"):
+            calls.append(voice)
+            return b"new", 1000
+
+        monkeypatch.setattr(edge, "available", lambda: True)
+        monkeypatch.setattr(edge, "synthesize", fake_synth)
+
+        target = await tts_service.ensure_audio(session, item)
+        assert calls == [edge.DEFAULT_VOICE], "旧音色的缓存必须重合成"
+        assert not old.exists(), "旧文件应被清掉，不能留两份"
+        assert target.exists()
+
+        # 同音色再取一次：命中缓存，不再合成
+        again = await tts_service.ensure_audio(session, item)
+        assert again == target
+        assert len(calls) == 1
+
+        # 换旁白音色 → 再取一次必须重新合成
+        narrator = (await voices.ensure_defaults(session, chapter.book_id))[0]
+        narrator.voice_id = "zh-CN-XiaoxiaoNeural"
+        await session.commit()
+        await tts_service.ensure_audio(session, item)
+        assert calls == [edge.DEFAULT_VOICE, "zh-CN-XiaoxiaoNeural"]
 
 
 # --------------------------------------------------------------------------- #

@@ -88,7 +88,10 @@ def test_prepare_speech_gives_on_demand_audio_url(client, monkeypatch):
     assert body["mode"] == "edge"
     first = body["utterances"][0]
     assert first["ready"] is False
-    assert first["audio_url"] == f"/api/utterances/{first['id']}/audio"
+    # 地址带音色指纹：换音色后 URL 会变，浏览器不会拿旧音频顶包
+    prefix = f"/api/utterances/{first['id']}/audio?v="
+    assert first["audio_url"].startswith(prefix)
+    assert len(first["audio_url"][len(prefix) :]) == 12
 
 
 def test_prepare_speech_is_idempotent(client):
@@ -119,6 +122,40 @@ def test_audio_is_synthesized_once_and_cached(client, monkeypatch):
     again = client.get(f"/api/utterances/{first['id']}/audio")
     assert again.status_code == 200
     assert calls["n"] == 1, "第二次应命中缓存，不应再合成"
+
+
+def test_changing_voice_makes_cached_audio_stale(client, monkeypatch):
+    """换音色后必须重合成：旧实现只看 audio_path 在不在，于是永远播上一个音色的声音。"""
+    calls: list[str] = []
+
+    async def fake_synth(text: str, voice: str = "", rate: str = "+0%"):
+        calls.append(voice)
+        return b"ID3-fake-mp3", 1234
+
+    monkeypatch.setattr(edge, "available", lambda: True)
+    monkeypatch.setattr(edge, "synthesize", fake_synth)
+
+    book_id = _upload(client, "switch")
+    first = client.post(f"/api/books/{book_id}/chapters/0/speech").json()["utterances"][0]
+    assert client.get(first["audio_url"]).status_code == 200
+    assert calls == [edge.DEFAULT_VOICE]
+
+    # 同一句：现在应报告 ready，并且 URL 上的指纹不变（缓存有效）
+    cached = client.post(f"/api/books/{book_id}/chapters/0/speech").json()["utterances"][0]
+    assert cached["ready"] is True
+    assert cached["audio_url"] == first["audio_url"]
+
+    # 换旁白音色 → 旧音频作废，URL 的指纹跟着变，播放时才不会继续放旧声音
+    narrator = client.get(f"/api/books/{book_id}/voices").json()["items"][0]
+    resp = client.patch(f"/api/voices/{narrator['id']}", json={"voice_id": "zh-CN-XiaoxiaoNeural"})
+    assert resp.status_code == 200, resp.text
+
+    changed = client.post(f"/api/books/{book_id}/chapters/0/speech").json()["utterances"][0]
+    assert changed["ready"] is False
+    assert changed["audio_url"] != first["audio_url"]
+
+    assert client.get(changed["audio_url"]).status_code == 200
+    assert calls == [edge.DEFAULT_VOICE, "zh-CN-XiaoxiaoNeural"]
 
 
 def test_audio_without_tts_returns_503(client, monkeypatch):

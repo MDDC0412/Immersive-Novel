@@ -198,6 +198,16 @@ const designing = ref(false);
 
 const providers = computed(() => list.value?.providers ?? []);
 const edgeVoices = computed(() => list.value?.edge_voices ?? []);
+/**
+ * 「配了 TTS 供应商，但旁白还在用 Edge」——这是最容易误会的状态：
+ * 在「模型供应商」页点「设为默认」只影响能力总览，朗读用哪个声音由音色档案决定。
+ */
+const narratorUsesEdge = computed(() =>
+  (list.value?.items ?? []).some(
+    (item) =>
+      item.is_default && item.role === "narrator" && !item.provider_id && item.engine === "edge",
+  ),
+);
 const selectedProvider = computed(() =>
   providers.value.find((item) => item.id === form.provider_id),
 );
@@ -710,6 +720,10 @@ onBeforeUnmount(() => {
     <p v-if="!providers.length" class="vp-tip">
       还没配 TTS 供应商：现在只能用 Edge 免费音色。到「模型配置 → 语音合成」加一个即可用云端音色/克隆。
     </p>
+    <p v-else-if="narratorUsesEdge" class="vp-tip">
+      已配置 {{ providers.length }} 家 TTS 供应商，但默认旁白仍是 Edge（免费）。朗读用哪个声音由音色档案决定，
+      「模型供应商」页的「设为默认」不会改这里：编辑「旁白」选供应商并填音色 ID，或新增一个旁白音色后点「设为默认音色」。
+    </p>
 
     <section class="vp-browser">
       <header>
@@ -972,7 +986,7 @@ onBeforeUnmount(() => {
     </el-dialog>
 
     <el-dialog v-model="prefetchOpen" title="预生成朗读" width="560px">
-      <p class="vp-hint">按范围把整章句子合成好；已有音频的句子会跳过。</p>
+      <p class="vp-hint">按范围把整章句子合成好；已有当前音色音频的句子会跳过，旧音色的缓存会重新合成。</p>
       <el-form v-loading="prefetchLoading" label-width="92px">
         <el-form-item label="范围">
           <el-radio-group v-model="prefetchForm.scope">

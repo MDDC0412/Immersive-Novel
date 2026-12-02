@@ -151,7 +151,7 @@ async def prefetch(
 
 
 async def handle_tts(session: AsyncSession, job: TaskJob) -> None:
-    """把一章的句子逐条合成并落盘；已有音频的句子跳过（幂等）。"""
+    """把一章的句子逐条合成并落盘；已有**当前音色**音频的句子跳过（幂等）。"""
     if job.ref_id is None:
         return
     chapter = await session.get(Chapter, job.ref_id)
@@ -179,12 +179,12 @@ async def handle_tts(session: AsyncSession, job: TaskJob) -> None:
         if voices.is_browser(profile):
             # 浏览器音色不需要落盘，播放时由前端本机朗读
             succeeded += 1
-        elif item.audio_path:
-            succeeded += 1
         else:
+            # 不按 audio_path 跳过：那是「有没有文件」，不是「是不是当前音色合成的」。
+            # ensure_audio 会按音色指纹判断，音色换过就重新合成。
             attempted += 1
             try:
-                await tts_service.ensure_audio(session, item)
+                await tts_service.ensure_audio(session, item, profile=profile)
             except AppError as exc:
                 # 预算超限要立刻停：继续跑只会把已经超的钱再超一遍
                 if exc.code == ErrorCode.BUDGET_EXCEEDED:

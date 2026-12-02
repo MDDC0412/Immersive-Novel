@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import mimetypes
 import re
@@ -89,6 +90,42 @@ def _edge_spec_voice(profile: VoiceProfile) -> str:
     if profile.voice_id in EDGE_VOICE_IDS:
         return profile.voice_id
     return edge.DEFAULT_VOICE
+
+
+def effective_voice(profile: VoiceProfile) -> str:
+    """这句最终会用的音色 ID（Edge 音色 / 供应商音色 / 浏览器 voiceURI）。"""
+    if is_browser(profile):
+        return browser_voice(profile)
+    if profile.provider_id is None:
+        return _edge_spec_voice(profile)
+    return profile.voice_id
+
+
+def profile_signature(profile: VoiceProfile, provider: Provider | None = None) -> str:
+    """音频缓存指纹：换了音色 / 供应商 / 模型 / 语速音调，旧音频就作废。
+
+    指纹写进音频文件名（`<idx>-<sig>.mp3`），所以**不需要给 utterances 加列**：
+    旧文件（`<idx>.mp3`，没有指纹）天然视为失配，下次播放会重新合成。
+    Edge 的语速/音调/音量目前不参与合成，因此不进指纹，否则调了也没用却白花合成次数。
+    """
+    if is_browser(profile):
+        return "browser"
+    if profile.provider_id is None:
+        raw = f"edge|{_edge_spec_voice(profile)}"
+    else:
+        raw = "|".join(
+            (
+                f"provider:{profile.provider_id}",
+                provider.base_url if provider is not None else "",
+                provider.model if provider is not None else "",
+                profile.target_model or "",
+                profile.voice_id,
+                f"{profile.speed:.3f}",
+                f"{profile.pitch:.2f}",
+                f"{profile.volume:.2f}",
+            )
+        )
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
 
 
 async def list_profiles(session: AsyncSession, book_id: int) -> list[VoiceProfile]:

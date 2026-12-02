@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError, ErrorCode
-from app.db.models import Entity, Utterance, VoiceProfile
+from app.db.models import Entity, Provider, Utterance, VoiceProfile
 from app.db.session import get_session
 from app.schemas.speech import ChapterSpeech, SpeechPrefetchIn, SpeechPrefetchOut, UtteranceOut
 from app.schemas.voices import UtteranceUpdate
@@ -32,22 +32,34 @@ async def _name_maps(session: AsyncSession, book_id: int) -> tuple[dict[int, str
     return dict(speaker_rows.all()), dict(voice_rows.all())
 
 
+async def _providers(session: AsyncSession) -> dict[int, Provider]:
+    """一次把供应商查出来：每句都要算音色指纹，别在循环里逐条查。"""
+    rows = await session.scalars(select(Provider))
+    return {row.id: row for row in rows}
+
+
 def _to_out(
     item: Utterance,
     speakers: dict[int, str],
     profile: VoiceProfile,
     *,
     mode: str,
+    provider: Provider | None = None,
 ) -> UtteranceOut:
     engine = (
         "browser"
         if voice_service.is_browser(profile)
         else ("provider" if profile.provider_id else "edge")
     )
+    signature = voice_service.profile_signature(profile, provider)
+    # `ready` 必须是「当前音色已经有音频」，不能只看 audio_path：
+    # 换过音色以后旧文件还在，但那已经是上一个音色的声音了。
+    ready = engine != "browser" and tts.cached_audio_path(item, signature) is not None
     # 浏览器音色只能由浏览器朗读，绝不给服务端按需合成地址。
     # 服务端音色即使还没合成，也要给地址，否则前端会退回系统默认女声。
+    # `?v=` 是音色指纹：换音色后 URL 跟着变，绕过浏览器对旧音频的 HTTP 缓存。
     audio_url = (
-        f"/api/utterances/{item.id}/audio"
+        f"/api/utterances/{item.id}/audio?v={signature}"
         if item.id and mode == "edge" and engine != "browser"
         else None
     )
@@ -60,7 +72,7 @@ def _to_out(
         char_start=item.char_start,
         char_end=item.char_end,
         duration_ms=item.duration_ms,
-        ready=bool(item.audio_path),
+        ready=ready,
         audio_url=audio_url,
         speaker_id=item.speaker_id,
         speaker_name=speakers.get(item.speaker_id or -1, ""),
@@ -75,17 +87,29 @@ async def _wrap(
     session: AsyncSession, book_id: int, chapter_id: int, items: list[Utterance]
 ) -> ChapterSpeech:
     speakers, _voices = await _name_maps(session, book_id)
+    providers = await _providers(session)
     mode = await tts.mode(session)
     profiles = await voice_service.ensure_defaults(session, book_id)
     resolved = {
         item.id: await voice_service.resolve_for_utterance(session, item, profiles)
         for item in items
     }
+    first = resolved[items[0].id] if items else None
     return ChapterSpeech(
         chapter_id=chapter_id,
+        # 章的 voice 只说「第一句实际用的音色」，不要拿 utterances.voice 的旧值
         mode=mode,
-        voice=items[0].voice if items else "",
-        utterances=[_to_out(item, speakers, resolved[item.id], mode=mode) for item in items],
+        voice=voice_service.effective_voice(first) if first is not None else "",
+        utterances=[
+            _to_out(
+                item,
+                speakers,
+                resolved[item.id],
+                mode=mode,
+                provider=providers.get(resolved[item.id].provider_id or -1),
+            )
+            for item in items
+        ],
     )
 
 
@@ -120,7 +144,13 @@ async def get_audio(
 
     target = await tts.ensure_audio(session, item)
     media = _MEDIA.get(item.audio_format, "audio/mpeg")
-    return FileResponse(target, media_type=media, filename=f"{item.idx}.{item.audio_format}")
+    # URL 里带音色指纹，同一句换音色后地址就变了；因此这里的缓存可以放心长留
+    return FileResponse(
+        target,
+        media_type=media,
+        filename=f"{item.idx}.{item.audio_format}",
+        headers={"Cache-Control": "private, max-age=604800"},
+    )
 
 
 @router.patch("/utterances/{utterance_id}", response_model=UtteranceOut)
@@ -139,9 +169,16 @@ async def patch_utterance(
 
     await tts.correct_utterance(session, item, fields=fields)
     speakers, _voices = await _name_maps(session, item.book_id)
+    providers = await _providers(session)
     profiles = await voice_service.ensure_defaults(session, item.book_id)
     profile = await voice_service.resolve_for_utterance(session, item, profiles)
-    return _to_out(item, speakers, profile, mode=await tts.mode(session))
+    return _to_out(
+        item,
+        speakers,
+        profile,
+        mode=await tts.mode(session),
+        provider=providers.get(profile.provider_id or -1),
+    )
 
 
 @router.post("/books/{book_id}/speech/prefetch", response_model=SpeechPrefetchOut)

@@ -71,13 +71,19 @@ const chapterTitle = computed(() => current.value?.title ?? "");
 const totalChapters = computed(() => chapters.value.length);
 const canPrev = computed(() => (current.value?.idx ?? 0) > 0);
 const canNext = computed(() => (current.value?.idx ?? 0) < totalChapters.value - 1);
-const modeLabel = computed(() =>
-  player.current?.engine === "browser"
-    ? "浏览器朗读"
-    : player.mode === "edge"
-      ? "Edge-TTS"
-      : "浏览器朗读",
-);
+/**
+ * 播放条上显示「这句到底谁在发声」。
+ *
+ * 不能用 chapter 级 `player.mode`：它只代表「服务端能不能出声」（装了 edge-tts 就是
+ * edge），之前直接拿它当引擎名，于是切到云端音色后角标还写着 Edge-TTS。
+ */
+const modeLabel = computed(() => {
+  const item = player.current;
+  if (!item) return player.mode === "edge" ? "服务端朗读" : "浏览器朗读";
+  const name = item.voice_name ? ` · ${item.voice_name}` : "";
+  if (item.engine === "browser") return `浏览器朗读${name}`;
+  return `${item.engine === "provider" ? "云端 TTS" : "Edge-TTS"}${name}`;
+});
 
 async function loadChapter(
   idx: number,
@@ -264,8 +270,9 @@ function pollTts(chapterId: number) {
 async function pregenerateChapter() {
   const chapter = current.value;
   if (!chapter || prefetching.value) return;
-  if (player.mode !== "edge") {
-    ElMessage.info("当前是浏览器本机朗读，不需要预生成；服务端 TTS 可用后再试。");
+  // 整章都是浏览器本机音色时排队没有意义（服务端会逐句跳过）
+  if (!player.utterances.some((item) => item.engine !== "browser")) {
+    ElMessage.info("当前整章都由浏览器朗读，不需要预生成。");
     return;
   }
   prefetching.value = true;
@@ -661,7 +668,7 @@ onBeforeUnmount(() => {
           跟随
         </button>
       </div>
-      <span class="chip" :class="{ warn: player.mode !== 'edge' }">{{ modeLabel }}</span>
+      <span class="chip" :class="{ warn: player.current?.engine === 'browser' }">{{ modeLabel }}</span>
     </footer>
 
     <el-drawer v-model="tocOpen" title="目录" size="320px" direction="ltr">

@@ -518,6 +518,23 @@ async function preview(voice: Voice) {
     ElMessage.success("试听中（浏览器本机，免费）");
     return;
   }
+  // 云端音色每次试听都是一次真实合成并计费：已有试听文件时先问一句，别让手滑重复花钱
+  if (voice.provider_id && voice.preview_url) {
+    try {
+      await ElMessageBox.confirm(
+        "这个音色已经有试听音频了。重新试听会再合成一次并计费，要重新生成吗？",
+        "已有试听音频",
+        {
+          confirmButtonText: "重新试听",
+          cancelButtonText: "取消",
+          type: "info",
+          autofocus: false,
+        },
+      );
+    } catch {
+      return;
+    }
+  }
   try {
     const result = await voicesApi.preview(voice.id);
     const audio = new Audio(`${voicesApi.previewUrl(voice.id)}?t=${Date.now()}`);
@@ -1028,6 +1045,9 @@ onBeforeUnmount(() => {
           将生成 <b>{{ planned.length }}</b> 章 / 约
           <b>{{ plannedChars.toLocaleString() }}</b> 字
           <template v-if="estimatedCost !== null"> · 估算 ¥{{ estimatedCost.toFixed(4) }}</template>
+        </p>
+        <p class="vp-hint">
+          估算按整章字数算，是上限；已有当前音色音频的句子会跳过，不会重复计费。
         </p>
       </el-form>
       <template #footer>

@@ -2543,7 +2543,7 @@ export interface components {
         };
         /**
          * IndexEnqueued
-         * @description 入队结果：新排了多少任务、按类型各多少（已存在的幂等任务不重复计）。
+         * @description 入队结果：新排了多少任务、按类型各多少、多少章因为已完成而跳过。
          */
         IndexEnqueued: {
             /**
@@ -2555,6 +2555,11 @@ export interface components {
             by_kind?: {
                 [key: string]: number;
             };
+            /**
+             * Skipped
+             * @default 0
+             */
+            skipped: number;
         };
         /**
          * IndexRequest
@@ -2576,6 +2581,11 @@ export interface components {
              * @enum {string}
              */
             reasoning: "disabled" | "default" | "low" | "high" | "max";
+            /**
+             * Force
+             * @default false
+             */
+            force: boolean;
         };
         /** IndexStatusOut */
         IndexStatusOut: {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 
 import { booksApi, type Book, type IndexStatus, type Job } from "@/api/books";
 import { useCapabilityStore } from "@/stores/capability";
@@ -35,6 +35,8 @@ const rangeFrom = ref(1);
 const rangeTo = ref(10);
 const withSummary = ref(true);
 const reasoning = ref<"disabled" | "default" | "high">("disabled");
+/** 默认只补缺失；勾上才会重做已完成的分块/向量/摘要（会再次计费）。 */
+const redo = ref(false);
 
 const llmModel = computed(() => capability.snapshot?.providers?.llm?.detail ?? "");
 const llmReady = computed(() => capability.snapshot?.providers?.llm?.state === "ready");
@@ -91,14 +93,45 @@ async function start() {
         ? { chapter_from: 0, chapter_to: Math.max(0, headChapters.value - 1) }
         : { chapter_from: Math.max(0, rangeFrom.value - 1), chapter_to: Math.max(0, rangeTo.value - 1) };
 
+  // 勾了「重做」而库里已经有过成果：把「会再花一遍钱」说清楚再动手
+  if (redo.value && status.value) {
+    const chunks = status.value.chunk_count;
+    const summaries = status.value.summary_count;
+    if (chunks || summaries || status.value.has_book_summary) {
+      try {
+        await ElMessageBox.confirm(
+          `这本书已有 ${chunks} 个检索块、${summaries} 章摘要` +
+            `${status.value.has_book_summary ? "、全书梗概" : ""}。` +
+            "重做会重新分块 → 重新向量化 → 重新调用模型写摘要，费用会重新产生一次。",
+          "重做已完成的部分",
+          {
+            confirmButtonText: "仍然重做",
+            cancelButtonText: "取消",
+            type: "warning",
+            autofocus: false,
+          },
+        );
+      } catch {
+        return;
+      }
+    }
+  }
+
   starting.value = true;
   try {
     const result = await booksApi.startIndex(props.book.id, {
       ...range,
       with_summary: withSummary.value && llmReady.value,
       reasoning: reasoning.value,
+      force: redo.value,
     });
-    ElMessage.success(`已排入 ${result.enqueued} 个任务`);
+    const skipped = result.skipped ?? 0;
+    const suffix = skipped ? `；${skipped} 章已完成，跳过` : "";
+    ElMessage.success(
+      result.enqueued
+        ? `已排入 ${result.enqueued} 个任务${suffix}`
+        : `没有需要补的任务：${skipped} 章都已完成`,
+    );
     await refresh();
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : "入队失败");
@@ -257,6 +290,15 @@ onBeforeUnmount(() => window.clearInterval(timer));
         同时生成章节摘要
         <em v-if="!llmReady">（未配置 LLM，只能做分块与向量）</em>
       </label>
+
+      <label class="ip-check">
+        <input v-model="redo" type="checkbox" />
+        重做已完成的部分（会再次计费）
+      </label>
+      <p class="ip-note">
+        默认<b>只补缺失</b>：已有分块 / 向量 / 摘要的章会直接跳过，重复点「开始」不会重复花钱。
+        只有勾上这一项才会重新分块 → 重新向量化 → 重新摘要。
+      </p>
 
       <label class="ip-check">
         思考强度

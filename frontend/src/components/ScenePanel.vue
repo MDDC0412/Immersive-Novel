@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import {
   CopyDocument,
   Download,
@@ -198,6 +198,23 @@ async function copyPrompt(scene: SceneOut) {
 
 /** 单场景重画：沿用面板上选的画幅与超分。 */
 async function regenerate(scene: SceneOut) {
+  // 已经画好还点重画：先提醒会再计费，别让手滑重复花钱
+  if (scene.image_status === "ready") {
+    try {
+      await ElMessageBox.confirm(
+        "这一幕已经有插图了。重新生成会再调用一次图像模型并计费（旧图会保留为历史候选）。",
+        "已有插图",
+        {
+          confirmButtonText: "重新生成",
+          cancelButtonText: "取消",
+          type: "info",
+          autofocus: false,
+        },
+      );
+    } catch {
+      return;
+    }
+  }
   try {
     await imagesApi.regenerate(scene.id, {
       aspect_ratio: form.aspect,

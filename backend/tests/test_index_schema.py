@@ -1,6 +1,6 @@
 """索引层表结构：迁移真的建出来了，级联删除真的能一把清干净。
 
-M1 踩过的坑：`PRAGMA foreign_keys` 是连接级开关，只建表那条连接开了没用，
+早期踩过的坑：`PRAGMA foreign_keys` 是连接级开关，只建表那条连接开了没用，
 所以这里坚持用真实 HTTP + 真实 SQLite 验证，而不是只看 DDL 文本。
 """
 
@@ -74,7 +74,7 @@ async def test_books_gains_catalog_layer_columns():
 
 
 async def test_cast_columns_exist():
-    """M4 角色卡：entities 多了外貌/seed，scenes 多了「手动锁定」标记。"""
+    """角色卡：entities 多了外貌/seed，scenes 多了「手动锁定」标记。"""
     await init_db()
     assert {"appearance", "image_seed"} <= _columns("entities")
     assert {"kind", "in_library", "locked", "reference_path"} <= _columns("entities")

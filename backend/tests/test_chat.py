@@ -206,6 +206,27 @@ async def test_history_window_by_tokens_budget():
     assert window[0].content == "短的最近一句"
 
 
+async def test_list_messages_returns_latest_window():
+    """超过 limit 时必须保留**最近**的，而不是头 200 条。"""
+    await init_db()
+    async with SessionLocal() as session:
+        chat = Chat(book_id=None, mode="analysis", mem_mode="recent", mem_size=5)
+        session.add(chat)
+        await session.commit()
+        await session.refresh(chat)
+
+        for index in range(300):
+            session.add(Message(chat_id=chat.id, role="user", content=f"问{index}"))
+        await session.commit()
+
+        messages = await chat_service.list_messages(session, chat.id, limit=200)
+
+    assert len(messages) == 200
+    assert messages[0].content == "问100", "该留下最近的 200 条"
+    assert messages[-1].content == "问299"
+    assert [m.id for m in messages] == sorted(m.id for m in messages), "仍要按时间正序返回"
+
+
 def test_delete_book_cascades_chats(wait_job):
     """删书时挂在它上面的会话必须一起走（AGENTS.md §4.3）。"""
     with TestClient(app) as client:

@@ -1,4 +1,4 @@
--- M3 ④：会话与消息。
+-- 会话与消息。
 -- 一个 chat 绑定一本书（全局模式的 chat 用 book_id = NULL）；消息里存引用与执行轨迹，
 -- 这样刷新页面还能看到「上次回答引用了哪几段、经过了哪些步骤」。
 CREATE TABLE IF NOT EXISTS chats (

@@ -62,9 +62,9 @@ async def lifespan(app: FastAPI):
     await init_db()
     async with SessionLocal() as session:
         await seed_providers(session)
-        # M5：内置提示词种进表里（已存在的用户版本不覆盖）
+        # 内置提示词种进表里（已存在的用户版本不覆盖）
         await prompt_service.ensure_seeded(session)
-        # M4：把 M3 攒下的 scenes_json 回填成 scenes 行（幂等，只有第一次真的写）
+        # 把此前攒下的 scenes_json 回填成 scenes 行（幂等，只有第一次真的写）
         await scene_service.sync_all(session)
     init_pool()
 
@@ -160,7 +160,7 @@ async def health() -> dict[str, object]:
     """健康检查。
 
     `providers` 只回是否已配置的布尔值，不回任何密钥片段。
-    五类能力的完整降级判定由 services/capability.py 统一负责（M1 后续接入）。
+    五类能力的完整降级判定由 services/capability.py 统一负责。
     """
 
     def configured(base_url: str, model: str) -> bool:

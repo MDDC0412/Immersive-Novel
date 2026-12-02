@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { Delete, Refresh } from "@element-plus/icons-vue";
 
 import { assetsApi, type ImageAsset } from "@/api/assets";
+import { useLatest } from "@/composables/useLatest";
 import type { Book } from "@/api/books";
 import { formatBytes } from "@/utils/format";
 
@@ -24,23 +25,34 @@ const allSelected = computed(
 );
 const hasMore = computed(() => items.value.length < total.value);
 
+const latest = useLatest();
+
 async function load(reset = true) {
+  // 有请求在飞时不要发 append，且这一步必须在 begin() 之前：
+  // begin() 会把在途请求作废，它的结果反被丢弃、finally 也不会复位 loading，蒙层就永久卡住。
+  if (!reset && loading.value) return;
+  const token = latest.begin();
+  const offset = reset ? 0 : items.value.length;
   loading.value = true;
   try {
     const result = await assetsApi.images({
       bookId: bookFilter.value,
       onlyCurrent: onlyCurrent.value,
-      offset: reset ? 0 : items.value.length,
+      offset,
       limit: PAGE,
     });
+    // 期间换了筛选条件：这批结果不是当前视图的，丢掉
+    if (!latest.isLatest(token)) return;
     const rows = result.items ?? [];
     items.value = reset ? rows : [...items.value, ...rows];
     total.value = result.total ?? 0;
+    // 成功换了一批才清选择：失败时留着上一批的选择，别让用户白选
     if (reset) selected.value = [];
   } catch (err) {
+    if (!latest.isLatest(token)) return;
     ElMessage.error(err instanceof Error ? err.message : "读取图片失败");
   } finally {
-    loading.value = false;
+    if (latest.isLatest(token)) loading.value = false;
   }
 }
 
@@ -58,25 +70,45 @@ function toggleAll() {
   selected.value = allSelected.value ? [] : items.value.map((item) => item.id);
 }
 
+/** 删除进行中：防连点重复提交同一批 id，也让按钮有可见的禁用态。 */
+const deleting = ref(false);
+
 async function remove(ids: number[], label: string) {
-  if (!ids.length) return;
+  if (!ids.length || deleting.value) return;
+  // 从「点下去」就上锁：确认框还开着时连点会叠出多个对话框，各自提交同一批 id
+  deleting.value = true;
   try {
-    await ElMessageBox.confirm(`删除${label}？文件会一起删掉，不可恢复。`, "确认删除", {
-      confirmButtonText: "删除",
-      cancelButtonText: "取消",
-      type: "warning",
-      autofocus: false,
-    });
-  } catch {
-    return;
+    try {
+      await ElMessageBox.confirm(`删除${label}？文件会一起删掉，不可恢复。`, "确认删除", {
+        confirmButtonText: "删除",
+        cancelButtonText: "取消",
+        type: "warning",
+        autofocus: false,
+      });
+    } catch {
+      return;
+    }
+    const result = await assetsApi.deleteImages(ids);
+    ElMessage.success(`已删除 ${result.deleted} 张，释放 ${formatBytes(result.freed_bytes ?? 0)}`);
+    try {
+      await load(true);
+    } finally {
+      // 删除已经生效：即使刷新列表失败，也要让父组件重新拉一次计数
+      emit("changed");
+    }
+  } catch (err) {
+    // 以前这里是裸 await：失败会变成未捕获的 rejection，用户什么提示都看不到
+    ElMessage.error(err instanceof Error ? err.message : "删除图片失败");
+  } finally {
+    deleting.value = false;
   }
-  const result = await assetsApi.deleteImages(ids);
-  ElMessage.success(`已删除 ${result.deleted} 张，释放 ${formatBytes(result.freed_bytes ?? 0)}`);
-  await load(true);
-  emit("changed");
 }
 
-watch([bookFilter, onlyCurrent], () => void load(true));
+watch([bookFilter, onlyCurrent], () => {
+  // 先清选中再请求：请求失败时也不会留着「看不见的勾选」被误删
+  selected.value = [];
+  void load(true);
+});
 
 onMounted(() => void load(true));
 </script>
@@ -121,7 +153,7 @@ onMounted(() => void load(true));
       </label>
       <button
         class="ghost danger tiny"
-        :disabled="!selected.length"
+        :disabled="!selected.length || deleting"
         @click="remove(selected, `选中的 ${selected.length} 张图`)"
       >
         <el-icon><Delete /></el-icon>
@@ -150,7 +182,9 @@ onMounted(() => void load(true));
           </span>
           <span>{{ item.model }}</span>
           <span v-if="item.is_current" class="ia-current">当前生效</span>
-          <button class="ghost danger tiny" @click="remove([item.id], '这张图')">删除</button>
+          <button class="ghost danger tiny" :disabled="deleting" @click="remove([item.id], '这张图')">
+            删除
+          </button>
         </div>
       </article>
     </div>

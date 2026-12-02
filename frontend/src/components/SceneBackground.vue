@@ -3,6 +3,7 @@ import { computed, ref, watch } from "vue";
 
 import type { SceneOut } from "@/api/images";
 import { useActiveScene } from "@/composables/useActiveScene";
+import { useLatest } from "@/composables/useLatest";
 
 /**
  * 插图背景层（设计 §8.2，2026-12-01 晚按用户口径再改）。
@@ -52,14 +53,21 @@ function preload(url: string): Promise<void> {
   });
 }
 
+const latest = useLatest();
+
 async function swap(scene: SceneOut | null) {
   const url = scene?.image_url;
   if (!url || scene === null || scene.id === currentId.value) return;
+  const token = latest.begin();
   try {
     await preload(url);
   } catch {
     return; // 图坏了就留着上一张
   }
+  // 预加载期间可能已经换到别的场景，旧图不能盖上来。
+  // 光比序号不够：回滚滚动会让「更早的场景」成为最新一次调用，所以再核对一次当前目标。
+  if (!latest.isLatest(token)) return;
+  if (started.value?.id !== scene.id || started.value?.image_url !== url) return;
   const next = top.value === 0 ? 1 : 0;
   layers.value[next] = url;
   requestAnimationFrame(() => {

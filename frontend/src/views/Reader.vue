@@ -23,6 +23,7 @@ import ChatPanel from "@/components/ChatPanel.vue";
 import SceneBackground from "@/components/SceneBackground.vue";
 import ScenePanel from "@/components/ScenePanel.vue";
 import { useAutoCenter } from "@/composables/useAutoCenter";
+import { useLatest } from "@/composables/useLatest";
 import { useTheme } from "@/composables/useTheme";
 import { usePlayerStore } from "@/stores/player";
 
@@ -102,10 +103,18 @@ const modeLabel = computed(() => {
   return `${item.engine === "provider" ? "云端 TTS" : "Edge-TTS"}${name}`;
 });
 
+/** 章节加载的竞态：连点目录 / 自动连播赶上手动跳转时，先发的请求可能后到。 */
+const chapterLatest = useLatest();
+
+/** 已离开阅读器：卸载后启动的章节请求直接放弃，别再驱动全局播放器。 */
+let leaving = false;
+
 async function loadChapter(
   idx: number,
   options: { reset?: boolean; save?: boolean } = {},
-) {
+): Promise<boolean> {
+  if (leaving) return false;
+  const token = chapterLatest.begin();
   loading.value = true;
   window.clearTimeout(reportTimer);
   stopTtsPoll();
@@ -113,12 +122,14 @@ async function loadChapter(
   ttsProgress.value = 0;
   try {
     const detail = await booksApi.chapter(props.bookId, idx);
+    if (!chapterLatest.isLatest(token)) return false;
     current.value = detail;
     visibleSeg.value = 0;
     localStorage.setItem(`novel:progress:${props.bookId}`, String(idx));
     window.scrollTo({ top: 0, behavior: "smooth" });
     // 句子表在建表后即可播放；音频按需合成
     await player.load(props.bookId, idx, detail.segments, options);
+    if (!chapterLatest.isLatest(token)) return false;
     // 打开章节不一定等于「读到」：首次恢复进度、引用跳转都不写，
     // 只有用户明确翻章/目录跳转时才上报（save 默认 true）。
     if (options.save !== false) {
@@ -134,10 +145,13 @@ async function loadChapter(
     // 场景卡与插图是「有更好、没有也能读」的东西：失败只清空，不打断阅读
     void loadScenes(idx);
     window.setTimeout(trackVisibleSeg, 350);
+    return true;
   } catch (err) {
+    if (!chapterLatest.isLatest(token)) return false;
     ElMessage.error(err instanceof Error ? err.message : "章节加载失败");
+    return false;
   } finally {
-    loading.value = false;
+    if (chapterLatest.isLatest(token)) loading.value = false;
   }
 }
 
@@ -370,7 +384,9 @@ async function onCite(citation: Citation) {
 /** 跳到某一章的第 segStart 段并闪一下。书架跳转过来也走这里。 */
 async function jumpToSegment(chapterIdx: number, segStart: number) {
   if (current.value?.idx !== chapterIdx) {
-    await loadChapter(chapterIdx);
+    // 被别的跳转/自动连播顶掉时不要往下走：此时 DOM 还是旧章，会滚到错误的段落
+    const landed = await loadChapter(chapterIdx);
+    if (!landed) return;
   }
   await nextTick();
   const node = document.querySelector<HTMLElement>(`[data-seg="${segStart}"]`);
@@ -467,8 +483,9 @@ watch(
   () => player.finishedSeq,
   async () => {
     if (!autoNext.value || !canNext.value || !current.value) return;
-    await loadChapter(current.value.idx + 1, { reset: true });
-    player.play();
+    // 被手动跳转顶掉时不做后续播放，否则会把刚播完的旧章重新开起来
+    const landed = await loadChapter(current.value.idx + 1, { reset: true });
+    if (landed) player.play();
   },
 );
 
@@ -516,6 +533,11 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  // 离开阅读器：本地在途请求作废，同时让 store 取消它的章节加载，
+  // 否则已经发出的 player.load() 回来仍会改写全局播放器。
+  leaving = true;
+  chapterLatest.invalidate();
+  player.cancelLoad();
   window.removeEventListener("keydown", onKey);
   window.removeEventListener("scroll", trackVisibleSeg);
   if (scrollFrame) cancelAnimationFrame(scrollFrame);

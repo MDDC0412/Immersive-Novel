@@ -18,7 +18,7 @@ class UtteranceOut(BaseModel):
     duration_ms: int | None
     ready: bool
     audio_url: str | None
-    # M5：这句由谁说、用哪个音色
+    # 这句由谁说、用哪个音色
     speaker_id: int | None = None
     speaker_name: str = ""
     voice_profile_id: int | None = None

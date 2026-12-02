@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 
+from app.core.errors import AppError
 from app.db.models import (
     Book,
     Chapter,
@@ -21,6 +22,7 @@ from app.db.models import (
 )
 from app.db.session import SessionLocal, init_db
 from app.main import app
+from app.services.images import scenes as scene_service
 from app.services.indexing import indexer, summary_import
 from app.workers.queue import JobQueue, register
 
@@ -388,6 +390,167 @@ async def test_import_summaries_out_of_range_is_counted():
         )
     assert result.imported == 0
     assert result.out_of_range == 1
+
+
+async def test_import_summaries_rejects_chapter_from_beyond_book():
+    """起始章越界必须报错：不能因为「全文」的上界取最后一章就被 sorted 换成末章、静默落位。"""
+    await init_db()
+    async with SessionLocal() as session:
+        book_id, _ = await _book_with_chapters(session, "起始章越界书")
+        with pytest.raises(AppError):
+            await summary_import.import_summaries(
+                session,
+                await session.get(Book, book_id),
+                text="某章梗概",
+                chapter_from=99,
+                chapter_to=None,
+            )
+
+
+async def test_import_summaries_all_scope_covers_whole_book():
+    """`chapter_to=None` = 「全文」：上界是这本书的最后一章，不是起始章。"""
+    await init_db()
+    async with SessionLocal() as session:
+        book_id, _ = await _book_with_chapters(session, "全文导入书")
+        result = await summary_import.import_summaries(
+            session,
+            await session.get(Book, book_id),
+            text="全文甲\n\n全文乙\n\n全文丙",
+            chapter_from=0,
+            chapter_to=None,
+        )
+        rows = list(
+            await session.scalars(select(ChapterSummary).where(ChapterSummary.book_id == book_id))
+        )
+
+    assert result.chapter_to == 2, "全文的上界应该是最后一章的索引"
+    assert result.imported == 3, "全文导入必须覆盖整本书，不能只写第 1 章"
+    assert result.out_of_range == 0
+    assert {row.summary for row in rows} == {"全文甲", "全文乙", "全文丙"}
+
+
+async def test_import_summaries_duplicate_chapter_in_one_batch_does_not_rollback():
+    """同一批里两条指向同一章：暂存行也算「已存在」，不能插两次主键把整批回滚。"""
+    await init_db()
+    async with SessionLocal() as session:
+        book_id, _ = await _book_with_chapters(session, "重复章号书")
+        result = await summary_import.import_summaries(
+            session,
+            await session.get(Book, book_id),
+            text="第1章：甲\n第1章：乙\n第2章：丙",
+            chapter_from=0,
+            chapter_to=2,
+        )
+        rows = list(
+            await session.scalars(select(ChapterSummary).where(ChapterSummary.book_id == book_id))
+        )
+
+    assert result.imported == 2
+    assert result.skipped_existing == 1, "第二条同章号应当被跳过，而不是撞主键"
+    assert {row.summary for row in rows} == {"甲", "丙"}
+
+
+async def test_import_summaries_unmatched_counts_entries_not_chapters():
+    """同章多条 + overwrite：imported 按章算（1），unmatched 按条目算（0），不能互相污染。"""
+    await init_db()
+    async with SessionLocal() as session:
+        book_id, _ = await _book_with_chapters(session, "重复覆盖书")
+        result = await summary_import.import_summaries(
+            session,
+            await session.get(Book, book_id),
+            text="第1章：丙\n第1章：丁",
+            chapter_from=0,
+            chapter_to=2,
+            overwrite=True,
+        )
+        row = await session.scalar(select(ChapterSummary).where(ChapterSummary.book_id == book_id))
+
+    assert result.imported == 1, "只写了一章"
+    assert result.unmatched == 0, "两条都有归属，不该算成未匹配"
+    assert row is not None and row.summary == "丁", "覆盖时后一条生效"
+
+
+async def test_bm25_repair_when_previous_job_is_done_or_canceled():
+    """分块与向量都齐、只剩倒排是残的：`done` 与 `canceled` 都要能被「开始 / 继续」补建。"""
+    await init_db()
+    register(indexer.KIND_CHUNK, indexer.handle_chunk)
+    register(indexer.KIND_EMBED, indexer.handle_embed)
+    register(indexer.KIND_SUMMARY, indexer.handle_summary)
+    register(indexer.KIND_BOOK_SUMMARY, indexer.handle_book_summary)
+    register(indexer.KIND_BM25, indexer.handle_bm25)
+
+    async with SessionLocal() as session:
+        await session.execute(delete(TaskJob))
+        await session.commit()
+        book_id, chapter_ids = await _book_with_chapters(session, "倒排修补书")
+
+        # 先造出「分块与向量都齐」的状态，后面就不会再排 chunk / embed，只看倒排
+        for chapter_id in chapter_ids:
+            await indexer.handle_chunk(
+                session, TaskJob(kind="chunk", book_id=book_id, ref_id=chapter_id, status="running")
+            )
+            chunks = list(
+                await session.scalars(select(Chunk).where(Chunk.chapter_id == chapter_id))
+            )
+            for chunk in chunks:
+                session.add(ChunkVector(chunk_id=chunk.id, dim=2, vec=b"\x00" * 8, norm=0.0))
+            await session.commit()
+
+        queue = JobQueue(SessionLocal)
+        first = await indexer.enqueue_book_index(session, queue, book_id, with_summary=False)
+        assert [job.kind for job in first] == [indexer.KIND_BM25], "只剩倒排要补"
+
+        # 分块变了（force 重来）时，done 的倒排必须作废重排，否则新块进不了关键词检索
+        job = await session.get(TaskJob, first[0].id)
+        job.status = "done"
+        await session.commit()
+        forced = await indexer.enqueue_book_index(
+            session, queue, book_id, with_summary=False, force=True
+        )
+        bm25_forced = [j for j in forced if j.kind == indexer.KIND_BM25]
+        assert len(bm25_forced) == 1, "分块重做必须重建倒排"
+        assert bm25_forced[0].id != first[0].id, "done 的倒排不能复用"
+
+        # 把这一轮排出来的分块任务收尾，下一轮就只剩「倒排被取消」这一件事
+        await session.execute(
+            TaskJob.__table__.update().where(TaskJob.id != bm25_forced[0].id).values(status="done")
+        )
+        await session.commit()
+
+        # 被用户取消的倒排也是残的：没有分块工作可做时，照样要能补
+        job = await session.get(TaskJob, bm25_forced[0].id)
+        job.status = "canceled"
+        await session.commit()
+        repaired = await indexer.enqueue_book_index(session, queue, book_id, with_summary=False)
+        bm25_repaired = [j for j in repaired if j.kind == indexer.KIND_BM25]
+        assert len(bm25_repaired) == 1, "被取消的倒排也要补"
+        assert bm25_repaired[0].id not in {first[0].id, bm25_forced[0].id}
+
+
+async def test_summary_skip_repairs_missing_scenes():
+    """摘要行已在、场景行缺失（上次同步失败）：重试只补场景，不再调一次模型。"""
+    await init_db()
+    async with SessionLocal() as session:
+        book_id, chapter_ids = await _book_with_chapters(session, "补场景书")
+        chapter_id = chapter_ids[0]
+        session.add(
+            ChapterSummary(
+                chapter_id=chapter_id,
+                book_id=book_id,
+                summary="已有梗概",
+                scenes_json='[{"para_range": [0, 1], "beat": "雾", "visual_prompt": "foggy"}]',
+                prompt_key="chapter_summary",
+            )
+        )
+        job = TaskJob(kind="summary", book_id=book_id, ref_id=chapter_id, status="running")
+        session.add(job)
+        await session.commit()
+
+        # 没有配置 LLM：真要走模型这条路会直接抛 CAPABILITY_MISSING
+        await indexer.handle_summary(session, job)
+        rows = await scene_service.list_for_chapter(session, chapter_id)
+
+    assert len(rows) == 1, "跳过路径应当把缺失的场景补齐"
 
 
 def test_index_endpoints(client):

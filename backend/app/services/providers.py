@@ -36,7 +36,7 @@ logger = logging.getLogger("novel.providers")
 
 KINDS: tuple[str, ...] = ("llm", "embed", "rerank", "tts", "image")
 
-# 这几类没有模型名就完全没法工作；tts 留给 M5 再收紧
+# 这几类没有模型名就完全没法工作；tts 只校验地址连通性
 _MODEL_REQUIRED = {"llm", "embed", "rerank", "image"}
 
 # 模型能力上限存在 extra_json 里，不占新的表列（design §3.4 的 extra_json 就是干这个的）
@@ -348,7 +348,7 @@ async def _probe(spec: ProviderSpec) -> str:
             )
         suffix = "（本地 /health 正常）" if alive else ""
         return f"图像服务可用，找到 {len(models)} 个模型{suffix}"
-    # 其余（tts）在 M5 才落地，此处只验地址通不通
+    # 其余（tts）此处只验地址通不通
     models = await llm_provider.list_models(spec)
     return f"地址可达，模型列表 {len(models)} 个"
 

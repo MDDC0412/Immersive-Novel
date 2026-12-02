@@ -1474,7 +1474,7 @@ export interface paths {
          * @description 健康检查。
          *
          *     `providers` 只回是否已配置的布尔值，不回任何密钥片段。
-         *     五类能力的完整降级判定由 services/capability.py 统一负责（M1 后续接入）。
+         *     五类能力的完整降级判定由 services/capability.py 统一负责。
          */
         get: operations["health_api_health_get"];
         put?: never;

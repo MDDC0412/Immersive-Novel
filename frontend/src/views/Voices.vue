@@ -24,7 +24,7 @@ onMounted(async () => {
   <div class="voices-view">
     <header class="page-head">
       <div>
-        <span class="kicker">M5 · VOICE</span>
+        <span class="kicker">IMMERSIVE NOVEL</span>
         <h1>音色与朗读</h1>
         <p class="sub">
           {{ book?.title ?? `书 #${bookId}` }} · 旁白与角色分开配音，可试听、可克隆、可逐句纠正。

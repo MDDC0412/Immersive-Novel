@@ -20,7 +20,7 @@ const tab = ref("prompts");
   <div class="manage-view">
     <header class="page-head">
       <div>
-        <span class="kicker">M5 · MANAGE</span>
+        <span class="kicker">IMMERSIVE NOVEL</span>
         <h1>管理</h1>
         <p class="sub">提示词、图片、音频、清理。改坏了都能恢复或重生成。</p>
       </div>

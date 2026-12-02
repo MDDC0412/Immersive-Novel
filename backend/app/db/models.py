@@ -71,7 +71,7 @@ class Book(Base):
     chapter_count: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[str] = mapped_column(String(16), default="ready")
     warnings_json: Mapped[str] = mapped_column(Text, default="[]")
-    # ---- 书目层（M3）：全局模式「不记得是哪本书」时靠它路由 ----
+    # ---- 书目层：全局模式「不记得是哪本书」时靠它路由 ----
     book_summary: Mapped[str] = mapped_column(Text, default="")
     book_summary_vec: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     book_summary_dim: Mapped[int] = mapped_column(Integer, default=0)
@@ -143,7 +143,7 @@ class Utterance(Base):
     char_start: Mapped[int] = mapped_column(Integer, default=0)
     char_end: Mapped[int] = mapped_column(Integer, default=0)
     voice: Mapped[str] = mapped_column(String(64), default="")
-    # M5：这句由谁说、用哪个音色档案；空 = 按角色卡/默认档解析
+    # 这句由谁说、用哪个音色档案；空 = 按角色卡/默认档解析
     speaker_id: Mapped[int | None] = mapped_column(
         ForeignKey("entities.id", ondelete="SET NULL"), nullable=True
     )
@@ -161,7 +161,7 @@ class Utterance(Base):
 
 
 # --------------------------------------------------------------------------- #
-# M3：索引层
+# 索引层
 # --------------------------------------------------------------------------- #
 class Chunk(Base):
     """检索与引用的基本单元。
@@ -258,19 +258,19 @@ class ChapterSummary(Base):
     model: Mapped[str] = mapped_column(String(128), default="")
     tokens_in: Mapped[int] = mapped_column(Integer, default=0)
     tokens_out: Mapped[int] = mapped_column(Integer, default=0)
-    # 生成时用的提示词版本（M5）：改坏了能追溯是哪版生成的
+    # 生成时用的提示词版本：改坏了能追溯是哪版生成的
     prompt_key: Mapped[str] = mapped_column(String(64), default="")
     prompt_version: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 # --------------------------------------------------------------------------- #
-# M4：场景与插图
+# 场景与插图
 # --------------------------------------------------------------------------- #
 class Scene(Base):
     """一个场景 = 章内段落区间 [seg_start, seg_end] 对应的一幕。
 
-    数据来源是 M3 的 `chapter_summaries.scenes_json`（LLM 同一次调用产出），
+    数据来源是 `chapter_summaries.scenes_json`（LLM 同一次调用产出），
     迁移 0006 已把它们回填成行。`image_status`: pending|queued|generating|ready|failed。
     `image_path` 是相对 `data/images/` 的路径，指向 `image_assets` 里当前生效的那张。
     """
@@ -343,7 +343,7 @@ class SceneCast(Base):
 class Entity(Base):
     """人物 / 组织。source: llm（模型抽取）| rule（规则兜底）。
 
-    `appearance` / `image_seed` 是 M4 的角色卡：英文外貌描述 + 固定 seed，
+    `appearance` / `image_seed` 是角色卡：英文外貌描述 + 固定 seed，
     选「角色卡」档位时拼进生图提示词（seed 空 = 按名字稳定派生）。
     """
 
@@ -435,7 +435,7 @@ class ReadingProgress(Base):
 
 
 # --------------------------------------------------------------------------- #
-# M3 ④：对话
+# 对话
 # --------------------------------------------------------------------------- #
 class Chat(Base):
     """一个会话。`book_id` 为空表示全局模式（跨书问答）。"""
@@ -477,7 +477,7 @@ class Message(Base):
 
 
 # --------------------------------------------------------------------------- #
-# M5：记账、预算、音色、提示词
+# 记账、预算、音色、提示词
 # --------------------------------------------------------------------------- #
 class UsageEvent(Base):
     """一次真实调用的账单。**单价是调用当时的快照**，之后改价不会篡改历史。

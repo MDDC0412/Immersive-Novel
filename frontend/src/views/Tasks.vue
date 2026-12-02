@@ -212,7 +212,7 @@ onBeforeUnmount(() => window.clearInterval(timer));
   <div class="tasks-view">
     <header class="page-head">
       <div>
-        <span class="kicker">M5 · TASKS</span>
+        <span class="kicker">IMMERSIVE NOVEL</span>
         <h1>任务中心</h1>
         <p class="sub">后台在做什么、做到哪一步、为什么失败，都在这里。</p>
       </div>

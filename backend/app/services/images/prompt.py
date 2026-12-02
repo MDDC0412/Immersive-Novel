@@ -5,7 +5,7 @@
 - `character` 角色卡：文本锁外貌 + 固定 seed，弱一致性。
 - `reference` 参考图锁定：需要图像模型支持图生图，做不到就由调用方降级回 ambient。
 
-提示词一律用英文：主流图像模型对英文构图词的理解明显更稳（M3 的 visual_prompt 本来就是英文）。
+提示词一律用英文：主流图像模型对英文构图词的理解明显更稳（摘要产出的 visual_prompt 本来就是英文）。
 """
 
 from __future__ import annotations

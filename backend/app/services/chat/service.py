@@ -136,10 +136,12 @@ async def list_chats(session: AsyncSession, *, book_id: int | None = None) -> li
 
 
 async def list_messages(session: AsyncSession, chat_id: int, *, limit: int = 200) -> list[Message]:
+    # 取**最近** limit 条：按 id 倒序截断再翻回来。正序 + limit 会把长会话的头 200 条
+    # 当成上下文，越聊越记不住刚才说了什么。
     rows = await session.scalars(
-        select(Message).where(Message.chat_id == chat_id).order_by(Message.id).limit(limit)
+        select(Message).where(Message.chat_id == chat_id).order_by(Message.id.desc()).limit(limit)
     )
-    return list(rows)
+    return list(reversed(list(rows)))
 
 
 async def delete_chat(session: AsyncSession, chat_id: int) -> None:

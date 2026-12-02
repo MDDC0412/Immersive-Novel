@@ -34,7 +34,7 @@ def _enable_sqlite_foreign_keys(dbapi_connection, connection_record) -> None:
 
     `PRAGMA foreign_keys` 是**连接级**开关，不是库级设置：只在建表那条连接上执行，
     连接池里的其它连接仍然是关的，于是 DDL 里写的 `ON DELETE CASCADE` 全等于没写。
-    删书时索引行留下来就是这个原因（M1/M2 只靠 SQLAlchemy 的 ORM 级联碰巧没出问题）。
+    删书时索引行留下来就是这个原因（早期只靠 SQLAlchemy 的 ORM 级联碰巧没出问题）。
 
     WAL 是为了**并发**：任务队列会同时有几个 worker 读写同一份库，
     默认的 rollback journal 下读会挡住写、写会挡住读，很容易撞上 `database is locked`。

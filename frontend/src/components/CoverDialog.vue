@@ -127,6 +127,8 @@ async function generate() {
 }
 
 async function removeCover() {
+  // 先记下要删的是哪本书：确认框弹着的时候对话框可能已经切到另一本
+  const bookId = props.book.id;
   try {
     await ElMessageBox.confirm("删掉这本书的封面？", "确认删除", {
       confirmButtonText: "删除",
@@ -140,9 +142,11 @@ async function removeCover() {
   removing.value = true;
   error.value = "";
   try {
-    const updated = await booksApi.deleteCover(props.book.id);
-    ElMessage.success("封面已删除");
+    const updated = await booksApi.deleteCover(bookId);
+    // 删除已经在服务端生效：无论对话框现在指着哪本书，都要把结果告诉父组件
     emit("saved", updated);
+    if (props.book.id !== bookId) return;
+    ElMessage.success("封面已删除");
     emit("close");
   } catch (err) {
     error.value = err instanceof Error ? err.message : "删除封面失败";

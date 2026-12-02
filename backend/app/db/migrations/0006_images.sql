@@ -1,7 +1,7 @@
--- M4：场景与插图。
--- scenes 是「场景 → 一张图」的正式表：M3 已经让 LLM 在 chapter_summaries.scenes_json
+-- 场景与插图。
+-- scenes 是「场景 → 一张图」的正式表：摘要阶段已经让 LLM 在 chapter_summaries.scenes_json
 -- 里产出场景（para_range / beat / visual_prompt），这里把它落地成可编辑、可排队的行，
--- 并一次性回填已有数据——不重复做场景切分（M4 交接 §6.2）。
+-- 并一次性回填已有数据——不重复做场景切分。
 -- 外键一律 ON DELETE CASCADE：删书只删 books 一行，场景、图片记录、磁盘文件由
 -- library.delete_book 收尾（AGENTS.md §4.3）。
 -- 注意：迁移执行器按分号切语句、跳过以 -- 开头的整行，所以不写触发器和存储过程。

@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 
 import { booksApi, type ChapterSpeech, type Segment, type Utterance } from "@/api/books";
+import { useLatest } from "@/composables/useLatest";
 
 // 音频元素放在模块作用域：它不是响应式状态，也不该进 devtools
 let audioEl: HTMLAudioElement | null = null;
@@ -11,6 +12,12 @@ const audioCache = new Map<number, string>();
 const audioFetching = new Set<number>();
 const LOOKAHEAD = 4;
 let cacheEpoch = 0;
+
+// 章节加载的竞态：连点两章 / 自动连播赶上手动跳转时，先发的请求可能后到。
+// 只让最后一次的结果落地，否则正文与句子表会停在旧章。
+// 两个入口各管一摊：`load`（换章）会作废在途的 `refreshSpeech`（同章刷新），反过来不成立。
+const loadLatest = useLatest();
+const refreshLatest = useLatest();
 
 /**
  * 播放器：全站唯一的状态源（AGENTS.md §5）。
@@ -70,9 +77,22 @@ export const usePlayerStore = defineStore("player", {
       this.buffering = false;
       this.clearAudioCache();
       this.loading = true;
+      // 换章了：同章刷新的在途结果已经没意义，先作废掉
+      refreshLatest.invalidate();
+      const token = loadLatest.begin();
       try {
-        this.speech = await booksApi.prepareSpeech(bookId, chapterIdx);
+        const speech = await booksApi.prepareSpeech(bookId, chapterIdx);
+        // 双保险：序号最新，且落地时这一章仍是本次请求的那一章
+        if (
+          !loadLatest.isLatest(token) ||
+          this.bookId !== bookId ||
+          this.chapterIdx !== chapterIdx
+        ) {
+          return;
+        }
+        this.speech = speech;
       } catch (err) {
+        if (!loadLatest.isLatest(token)) return;
         this.error = err instanceof Error ? err.message : "朗读加载失败";
         this.speech = {
           chapter_id: 0,
@@ -98,7 +118,9 @@ export const usePlayerStore = defineStore("player", {
           })),
         };
       } finally {
-        this.loading = false;
+        // 只有仍是最新的那次请求才允许动 loading：
+        // 被顶掉的一方复位会把最新请求的加载态提前抹掉。
+        if (loadLatest.isLatest(token)) this.loading = false;
       }
 
       // 自动连播进下一章时从第一句开始，别接着上一回的进度，否则会很莫名其妙
@@ -121,12 +143,33 @@ export const usePlayerStore = defineStore("player", {
 
     /** 只换句子表，不动进度与播放：预生成完成后刷新 ready/audio_url，界面马上更新。 */
     async refreshSpeech() {
-      if (!this.bookId) return;
+      const bookId = this.bookId;
+      const chapterIdx = this.chapterIdx;
+      if (!bookId) return;
+      const token = refreshLatest.begin();
       try {
-        this.speech = await booksApi.prepareSpeech(this.bookId, this.chapterIdx);
+        const speech = await booksApi.prepareSpeech(bookId, chapterIdx);
+        // 刷新期间可能已经换书 / 换章，旧章节的句子表不能盖上来。
+        // 注意：`load()` 与这里是两个并发入口，`load` 开始时会作废刷新，
+        // 反向不成立——刷新永远不该顶掉一次换章。
+        if (
+          !refreshLatest.isLatest(token) ||
+          this.bookId !== bookId ||
+          this.chapterIdx !== chapterIdx
+        ) {
+          return;
+        }
+        this.speech = speech;
       } catch {
         // 刷不到就算了，正在播的音频不受影响
       }
+    },
+
+    /** 离开阅读器：在途的章节请求整体作废，别让它回头改全局播放器状态。 */
+    cancelLoad() {
+      loadLatest.invalidate();
+      refreshLatest.invalidate();
+      this.loading = false;
     },
 
     /** 把后面几帧的音频先合成好；失败就算了，真正播到时还会按需请求。 */

@@ -13,7 +13,7 @@ import { useCapabilityStore } from "@/stores/capability";
 /**
  * 模型供应商配置页。
  *
- * M1/M2 只能靠 `.env` 配、改完还得重启；这个页面把「加/改/删/体检」搬到界面上，
+ * 早期只能靠 `.env` 配、改完还得重启；这个页面把「加/改/删/体检」搬到界面上，
  * 换模型、换思考强度都不用碰文件。
  */
 const router = useRouter();
@@ -24,7 +24,7 @@ const KINDS: { key: string; label: string; hint: string }[] = [
   { key: "embed", label: "向量化", hint: "语义检索；没有它只剩关键词检索" },
   { key: "rerank", label: "重排", hint: "可选；没有它就走 RRF 排序" },
   { key: "tts", label: "语音合成", hint: "朗读；没有它用 Edge-TTS / 浏览器朗读" },
-  { key: "image", label: "图像生成", hint: "插图（M4 才用）" },
+  { key: "image", label: "图像生成", hint: "插图用" },
 ];
 
 const providers = ref<Provider[]>([]);

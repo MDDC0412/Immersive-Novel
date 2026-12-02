@@ -4,7 +4,7 @@
 - `utterances.idx` 是章内稳定序号，播放进度存它，不存毫秒。
 - 音频**按需合成**并缓存：播放到哪句才合成哪句，避免打开一章就等十几秒。
 - 合成失败只影响那一句，前端自动退到浏览器朗读。
-- M5：每句用哪个音色由 `voice_profiles` 决定（手动 > 说话人绑定 > 旁白），
+- 每句用哪个音色由 `voice_profiles` 决定（手动 > 说话人绑定 > 旁白），
   合成与记账统一走 `services/tts/voices.py`。
 """
 
@@ -29,7 +29,7 @@ logger = logging.getLogger("novel.tts")
 async def mode(session: AsyncSession) -> str:
     """edge = 服务端能出音频；browser = 前端用 speechSynthesis 兜底。
 
-    名字沿用 M2 的 `edge`，但现在它代表「服务端有声」（Edge 或任意 TTS 供应商）。
+    名字沿用 `edge`，但它现在代表「服务端有声」（Edge 或任意 TTS 供应商）。
     """
     if edge.available():
         return "edge"

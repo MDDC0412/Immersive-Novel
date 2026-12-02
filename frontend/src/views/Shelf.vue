@@ -55,7 +55,8 @@ function openCover(book: Book) {
 
 function onCoverSaved(updated: Book) {
   books.value = books.value.map((item) => (item.id === updated.id ? updated : item));
-  coverBook.value = updated;
+  // 换/删封面期间用户可能已经切到另一本书：只更新那本书的数据，别把对话框拽回去
+  if (coverBook.value?.id === updated.id) coverBook.value = updated;
 }
 
 /** 书架上的对话是「全局模式」：跨书问答，不绑某本书。 */

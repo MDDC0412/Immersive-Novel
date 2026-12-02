@@ -1,6 +1,6 @@
-"""M4：场景表、回填、优先级队列、失败占位、导出。
+"""场景表、回填、优先级队列、失败占位、导出。
 
-原则和 M3 的测试一致：用真实 DB + 真实 SQLite，不 mock。
+原则和索引层测试一致：用真实 DB + 真实 SQLite，不 mock。
 生图本身不在这里真连（没有图像服务时它会优雅失败），那是端到端验证的事。
 """
 
@@ -136,6 +136,32 @@ async def test_scenes_backfill_and_resync_is_idempotent(client: TestClient):
         assert len(left) == 1
         assert left[0].id == rows[0].id
         assert left[0].image_status == "ready"
+
+
+async def test_sync_chapter_keeps_scenes_for_sceneless_summaries(client: TestClient):
+    """轻量摘要 / 导入梗概本来就不产出场景：同步不能把已有场景行和已出的图删掉。"""
+    await init_db()
+    async with SessionLocal() as session:
+        await _clear_image_provider(session)
+        book_id, chapter_ids = _make_book(client, "轻量摘要场景书")
+        await _add_summary(book_id, chapter_ids[0], SCENES)
+        assert await scene_service.sync_chapter(session, chapter_ids[0]) == 2
+        rows = await scene_service.list_for_chapter(session, chapter_ids[0])
+        rows[0].image_status = "ready"
+        rows[0].image_path = f"images/{book_id}/kept.png"
+        await session.commit()
+        kept = [row.id for row in rows]
+
+        for prompt_key in ("chapter_summary_lite", "imported"):
+            summary = await session.get(ChapterSummary, chapter_ids[0])
+            summary.prompt_key = prompt_key
+            summary.scenes_json = "[]"
+            await session.commit()
+
+            assert await scene_service.sync_chapter(session, chapter_ids[0]) == 0
+            left = await scene_service.list_for_chapter(session, chapter_ids[0])
+            assert [row.id for row in left] == kept, f"{prompt_key} 不该把场景清空"
+            assert left[0].image_status == "ready", "已生成的图不能被顺手删掉"
 
 
 async def test_prefetch_uses_three_level_priority(client: TestClient):

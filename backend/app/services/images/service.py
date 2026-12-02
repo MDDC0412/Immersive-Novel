@@ -473,9 +473,8 @@ async def prefetch_chapters(
                 counters["already"] += 1
                 continue
             retry = scene.image_status == "failed"
-            scene.image_status = "queued"
-            scene.error = ""
-            await session.commit()
+            # 先入队再改状态：反过来的话，入队失败会把这章永久留在「排队中」，
+            # 界面既点不动也等不到结果。
             job = await queue.enqueue(
                 session,
                 KIND_IMAGE,
@@ -485,6 +484,17 @@ async def prefetch_chapters(
                 payload_json=payload_json,
                 force=force or retry,
             )
+            # 用条件更新而不是直接赋值：worker 可能已经抢到这条任务并写入了更新的
+            # 状态（generating / ready / failed），无条件赋值会把它们覆盖回 queued，
+            # 界面就永久停在「排队中」而任务早跑完了。
+            # 另外复用到的若是 `done` 的旧任务，其实什么都没排，不能标排队。
+            if job.status in ("queued", "running"):
+                await session.execute(
+                    update(Scene)
+                    .where(Scene.id == scene.id, Scene.image_status.in_(("pending", "failed")))
+                    .values(image_status="queued", error="")
+                )
+                await session.commit()
             jobs.append(job)
             counters["enqueued"] += 1
     return jobs, skipped

@@ -202,16 +202,25 @@ async def delete_book(session: AsyncSession, book_id: int, *, on_step=None) -> N
     relative = book.file_path
     await _step(5, f"读取《{book.title}》")
     await session.delete(book)
-    await session.commit()
-    await _step(35, "数据库记录已删除（重算关键词统计中…）")
+    # 只 flush 不 commit。注意：`_step` 内部会 report() → commit()，
+    # 所以在 df 重算完成之前不能再上报进度，否则删书会被提前提交。
+    try:
+        await session.flush()
 
-    # ① 进程内向量缓存
-    vector_store.invalidate(book_id)
-    await _step(45, "向量缓存已清理")
+        # ① 进程内向量缓存
+        vector_store.invalidate(book_id)
 
-    # ② BM25 的 df：倒排已被级联删除，统计必须重算
-    await bm25.rebuild_doc_freq(session)
-    await _step(65, "关键词统计已重算（删除音频/插图…）")
+        # ② BM25 的 df：倒排已被级联删除，统计必须重算。
+        #    重算与删书同属一个事务：重算失败就整笔回滚，不留半成品；
+        #    成功则在这里显式提交（提交责任留在本函数，不依赖 bm25 内部的 commit）。
+        await bm25.rebuild_doc_freq(session)
+        await session.commit()
+    except Exception:
+        # 失败必须回滚：书得还在，否则调用方的 _restore_status 找不到行，
+        # 状态会永远停在 deleting。
+        await session.rollback()
+        raise
+    await _step(65, "数据库记录已删除、关键词统计已重算（删除音频/插图…）")
 
     # ③ 磁盘缓存（音频 / 插图）
     for directory in (paths.audio_dir() / str(book_id), paths.images_dir() / str(book_id)):

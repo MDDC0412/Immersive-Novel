@@ -1,6 +1,6 @@
 """场景行：把 `chapter_summaries.scenes_json` 落成可编辑、可排队、可配图的场景。
 
-M3 已经让 LLM 在摘要里产出场景（`para_range / beat / visual_prompt`），M4 不再重新切分，
+LLM 已经在摘要里产出场景（`para_range / beat / visual_prompt`），这里不再重新切分，
 只做「落地 + 回填 + 增量同步」：新章摘要跑完调 `sync_chapter`，老数据在启动时跑一遍
 `sync_all`（迁移 0006 只建表，回填放在这里，才能被测试直接验证）。
 """
@@ -19,6 +19,12 @@ logger = logging.getLogger("novel.images")
 
 # 场景的段落区间来自模型输出，越界或负数一律夹到合法范围
 _MAX_SEG = 100_000
+
+# 这两种摘要行**本来就不产出场景**（轻量版只写梗概、导入只写梗概）。
+# 它们的空 `scenes_json` 表示「这次没生成」，不是「把场景清空」——
+# 混为一谈会把规则切出来的场景连同已画好的图一起删掉。
+# `indexer._repair_missing_scenes` 也用这一份，别在两处各写一遍。
+SCENELESS_PROMPT_KEYS = ("chapter_summary_lite", "imported")
 
 
 def _as_int(value: object, default: int = 0) -> int:
@@ -72,6 +78,17 @@ async def sync_chapter(session: AsyncSession, chapter_id: int) -> int:
     if summary is None:
         return await _sync_fallback(session, chapter_id)
     drafts = parse_scenes(summary.scenes_json)
+
+    # 轻量摘要 / 只导入梗概：没有场景是正常的，不是「清空」。原样保留已有场景行，
+    # 否则下一次场景列表或预生成会把规则场景与已出图一起删掉。
+    if not drafts and summary.prompt_key in SCENELESS_PROMPT_KEYS:
+        # 场景列表与预生成都会调到这里，用 debug 免得刷屏；这里只有 chapter_id，别当成章号打印
+        logger.debug(
+            "chapter_id=%s：摘要不产出场景（%s），保留现有场景行",
+            chapter_id,
+            summary.prompt_key,
+        )
+        return 0
 
     existing = {
         scene.idx: scene
@@ -188,7 +205,7 @@ async def sync_book(session: AsyncSession, book_id: int) -> int:
 
 
 async def sync_all(session: AsyncSession) -> int:
-    """启动时调用一次：把 M3 已经攒下的 scenes_json 全部回填（现有 66 条）。"""
+    """启动时调用一次：把此前已经攒下的 scenes_json 全部回填（现有 66 条）。"""
     book_ids = await session.scalars(select(ChapterSummary.book_id).distinct())
     added = 0
     for book_id in book_ids:

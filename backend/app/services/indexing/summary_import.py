@@ -178,11 +178,13 @@ async def import_summaries(
         raise AppError(ErrorCode.BAD_REQUEST, "这本书还没有章节，先完成解析。", status_code=400)
 
     low = max(0, int(chapter_from))
-    high = low if chapter_to is None else int(chapter_to)
-    low, high = sorted((low, high))
-    high = min(high, chapters[-1].idx)
+    # 先校验下界：越界要在排序之前拦住，否则 100 会被 sorted 换成最后一章、静默落位
     if low > chapters[-1].idx:
         raise AppError(ErrorCode.BAD_REQUEST, "起始章超出这本书的章节范围。", status_code=400)
+    # chapter_to 为 None = 「全文」：上界应当是这本书的最后一章，不是起始章
+    high = chapters[-1].idx if chapter_to is None else int(chapter_to)
+    low, high = sorted((low, high))
+    high = min(high, chapters[-1].idx)
 
     in_range = [chapter for chapter in chapters if low <= chapter.idx <= high]
     by_number = {chapter.idx + 1: chapter for chapter in in_range}
@@ -224,14 +226,24 @@ async def import_summaries(
         )
     }
 
+    # 同一批里可能有多条指向同一章（重复章号，或带号与不带号混排）。
+    # 暂存行在 commit 之前查不到，必须自己记一份，否则会插两次同一个主键、整批回滚。
+    pending: dict[int, ChapterSummary] = {}
+    written: set[int] = set()
+    skipped: set[int] = set()
+    entries_written = 0
+
     for chapter, item in targets:
         summary = item.summary.strip()
         if not summary:
             continue
         row = existing_rows.get(chapter.id)
+        if row is None:
+            row = pending.get(chapter.id)
         if row is not None:
             if not overwrite:
-                result.skipped_existing += 1
+                # 按「章」去重计数：同批重复章号不该把「已有摘要跳过」算成两章
+                skipped.add(chapter.id)
                 continue
             # 只替换梗概：已有的角色/场景增量保留，避免导入把角色卡和场景卡擦掉
             row.summary = summary
@@ -241,23 +253,26 @@ async def import_summaries(
             row.tokens_in = 0
             row.tokens_out = 0
         else:
-            session.add(
-                ChapterSummary(
-                    chapter_id=chapter.id,
-                    book_id=book.id,
-                    summary=summary,
-                    entities_json="{}",
-                    scenes_json="[]",
-                    model="imported",
-                    prompt_key="imported",
-                    prompt_version=0,
-                )
+            row = ChapterSummary(
+                chapter_id=chapter.id,
+                book_id=book.id,
+                summary=summary,
+                entities_json="{}",
+                scenes_json="[]",
+                model="imported",
+                prompt_key="imported",
+                prompt_version=0,
             )
-        result.imported += 1
+            session.add(row)
+            pending[chapter.id] = row
+        written.add(chapter.id)
+        entries_written += 1
 
-    result.unmatched = max(
-        0, result.parsed - result.imported - result.skipped_existing - result.out_of_range
-    )
+    result.imported = len(written)
+    result.skipped_existing = len(skipped)
+
+    # unmatched 按「条目」算，imported/skipped 按「章」算：同章多条时不能混用
+    result.unmatched = max(0, result.parsed - entries_written - len(skipped) - result.out_of_range)
     await session.commit()
     logger.info(
         "导入梗概：书 %s 范围 %s-%s，解析 %d 条，写入 %d，跳过已有 %d，越界 %d",

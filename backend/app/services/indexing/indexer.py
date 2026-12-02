@@ -29,6 +29,7 @@ from app.db.models import (
     ChunkVector,
     Entity,
     EntityAlias,
+    Scene,
     Segment,
     TaskJob,
 )
@@ -257,6 +258,23 @@ async def handle_embed(session: AsyncSession, job: TaskJob) -> None:
     await report(session, job, progress=5, stage="wait", detail=f"第 {chapter.idx + 1} 章：等分块")
     await _wait_for_chapter_chunks(session, chapter.id)
 
+    # 等超时仍然没有块：不能当成「这一章没东西要向量化」直接标完成，
+    # 那会把「分块刚失败」变成「已完成」，界面永远停在 0/N。交给队列重试。
+    chunk_total = int(
+        await session.scalar(select(func.count(Chunk.id)).where(Chunk.chapter_id == chapter.id))
+        or 0
+    )
+    if chunk_total == 0:
+        has_segments = await session.scalar(
+            select(func.count(Segment.id)).where(Segment.chapter_id == chapter.id)
+        )
+        if has_segments:
+            raise AppError(
+                ErrorCode.INTERNAL,
+                f"第 {chapter.idx + 1} 章等分块超时，稍后重试。",
+                retryable=True,
+            )
+
     total = int(
         await session.scalar(
             select(func.count(Chunk.id))
@@ -348,6 +366,25 @@ async def handle_bm25(session: AsyncSession, job: TaskJob) -> None:
 # --------------------------------------------------------------------------- #
 # 章节摘要
 # --------------------------------------------------------------------------- #
+async def _repair_missing_scenes(session: AsyncSession, summary: ChapterSummary) -> None:
+    """摘要已落库但场景行缺失时补写。
+
+    摘要写入与场景同步是两步：前者提交成功、后者失败时，重试会命中「已有摘要，跳过」。
+    这里只做纯本地补齐（不调模型、不计费），且**只在这章一行场景都没有时**才补，
+    避免把用户手工改过的场景文案覆盖回模型版本。
+    """
+    if summary.prompt_key in scene_service.SCENELESS_PROMPT_KEYS:
+        return
+    if not scene_service.parse_scenes(summary.scenes_json):
+        return
+    has_scene = await session.scalar(
+        select(func.count()).select_from(Scene).where(Scene.chapter_id == summary.chapter_id)
+    )
+    if has_scene:
+        return
+    await scene_service.sync_chapter(session, summary.chapter_id)
+
+
 async def handle_summary(session: AsyncSession, job: TaskJob) -> None:
     """一章一次 LLM 调用，产出摘要 + 人物/别名 + 场景。
 
@@ -361,7 +398,11 @@ async def handle_summary(session: AsyncSession, job: TaskJob) -> None:
     if book is None:
         raise AppError(ErrorCode.NOT_FOUND, "这一章所属的书不存在。", status_code=404)
 
-    if not _force_of(job) and await session.get(ChapterSummary, chapter.id) is not None:
+    existing = await session.get(ChapterSummary, chapter.id)
+    if not _force_of(job) and existing is not None:
+        # 摘要行已提交，但紧随其后的场景同步可能在上次尝试里失败了（重试时走到这里）。
+        # 补一次纯本地的同步即可，不必再花钱调一次模型。
+        await _repair_missing_scenes(session, existing)
         await report(
             session,
             job,
@@ -467,7 +508,7 @@ async def handle_summary(session: AsyncSession, job: TaskJob) -> None:
         ref_id=chapter.id,
     )
     if not lite:
-        # M4：摘要里带回来的场景立刻落成 scenes 行，阅读器打开这一章就有场景卡
+        # 摘要里带回来的场景立刻落成 scenes 行，阅读器打开这一章就有场景卡
         await scene_service.sync_chapter(session, chapter.id)
     logger.info(
         "第 %s 章摘要完成（%s，%d/%d tokens，%d 人物，%d 场景%s）",
@@ -581,7 +622,8 @@ async def handle_book_summary(session: AsyncSession, job: TaskJob) -> None:
         reasoning=_reasoning_of(job),
         system_prompt=prompt_text,
     )
-    book.book_summary = summary
+    # 先不发布：`report()` 会 commit，过早赋值等于「文本已落库、向量还没算」，
+    # 向量失败后重试会命中「已有全书梗概」直接跳过，书级路由就永远没有向量。
     await report(session, job, progress=70, stage="vector", detail="梗概写完，计算书级向量")
 
     # 书级向量：没有 Embedding 就只存梗概，全局模式会退化为纯关键词路由
@@ -589,22 +631,29 @@ async def handle_book_summary(session: AsyncSession, job: TaskJob) -> None:
     embed_spec = (
         provider_service.to_spec(embed_provider_row) if embed_provider_row is not None else None
     )
+    embed_tokens = 0
     if embed_spec is not None and summary:
         embedded = await embed_provider.embed(embed_spec, [summary])
         blob, _ = vector_store.pack(embedded.vectors[0])
         book.book_summary_vec = blob
         book.book_summary_dim = embedded.dim
+        embed_tokens = embedded.tokens
+
+    # 梗概文本与它的向量在同一次提交里落库，避免「有文本没向量」的半成品。
+    # 计费记录必须放在这次提交**之后**——usage.record_* 内部会 commit，
+    # 放在前面等于把向量先提交出去，反而拆散了这两列。
+    book.book_summary = summary
+    await session.commit()
+    if embed_tokens:
         await usage.record_embed(
             session,
             embed_provider_row,
-            tokens=embedded.tokens,
+            tokens=embed_tokens,
             action="book_summary",
             book_id=book.id,
             ref_type="book",
             ref_id=book.id,
         )
-
-    await session.commit()
     await usage.record_llm(
         session,
         provider,
@@ -799,12 +848,44 @@ async def enqueue_book_index(
         if job is not None:
             jobs.append(job)
 
-    # 关键词倒排是本地计算（零额度），但只有这次动过分块才必须重建
-    if force or any(job.kind == KIND_CHUNK for job in jobs):
-        jobs.append(
-            await queue.enqueue(session, KIND_BM25, book_id=book_id, ref_id=book_id, priority=2)
+    # 关键词倒排是本地计算（零额度）。三种情况要重建：强制重来、这次动过分块、
+    # 或倒排本身是缺的/上次建库失败了（不然「开始 / 继续」永远修不好关键词检索）。
+    bm25_needed = force or any(job.kind == KIND_CHUNK for job in jobs)
+    if not bm25_needed:
+        bm25_needed = await _bm25_needs_repair(session, book_id)
+    if bm25_needed:
+        # 走 _enqueue_if_needed：排队/运行中的复用，`done` 的那条要作废重排，
+        # 否则新块的倒排永远进不来（旧 done 任务会被幂等当成「已经建过」）。
+        job = await _enqueue_if_needed(
+            session,
+            queue,
+            KIND_BM25,
+            book_id=book_id,
+            ref_id=book_id,
+            priority=2,
+            payload_json="{}",
+            wanted=True,
         )
+        if job is not None:
+            jobs.append(job)
     return jobs
+
+
+async def _bm25_needs_repair(session: AsyncSession, book_id: int) -> bool:
+    """倒排缺失或上次建库失败时返回 True。只看任务状态，不猜分块内容。"""
+    status = await session.scalar(
+        select(TaskJob.status)
+        .where(TaskJob.kind == KIND_BM25, TaskJob.ref_id == book_id)
+        .order_by(TaskJob.id.desc())
+        .limit(1)
+    )
+    if status is None:
+        chunks = await session.scalar(
+            select(func.count()).select_from(Chunk).where(Chunk.book_id == book_id)
+        )
+        return bool(chunks)
+    # 失败或被用户取消：倒排都是残的，下一次「开始 / 继续」要能补上
+    return status in ("failed", "canceled")
 
 
 async def index_status(session: AsyncSession, book_id: int) -> dict:

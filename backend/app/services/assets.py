@@ -1,7 +1,7 @@
 """产出物管理：图片 / 音频 / 孤儿文件 / 磁盘占用。
 
 原则：
-- **删数据库记录必须同时删文件**，否则磁盘只涨不降（M4 之前删书漏过音频，踩过）。
+- **删数据库记录必须同时删文件**，否则磁盘只涨不降（早期删书漏过音频，踩过）。
 - 删文件必须同时清数据库引用，否则界面会显示一个打不开的图/放不出的音。
 - 孤儿扫描只报「能证明没人引用」的文件：数据库里引用了但文件没了，也算一类问题，
   但要分开报（一个是垃圾，一个是坏引用）。
@@ -304,11 +304,11 @@ async def list_audio(
 async def delete_images(session: AsyncSession, ids: list[int]) -> dict[str, int]:
     freed = 0
     deleted = 0
+    doomed: list[Path] = []
     for asset in await session.scalars(select(ImageAsset).where(ImageAsset.id.in_(ids))):
         target = _safe(asset.path)
         if target is not None:
-            freed += _size(target)
-            target.unlink(missing_ok=True)
+            doomed.append(target)
         if asset.is_current:
             scene = await session.get(Scene, asset.scene_id)
             if scene is not None and scene.image_path == asset.path:
@@ -317,23 +317,40 @@ async def delete_images(session: AsyncSession, ids: list[int]) -> dict[str, int]
         await session.delete(asset)
         deleted += 1
     await session.commit()
+    # 提交成功后才删文件：先删的话，提交失败会留下「库里有记录、文件已经没了」。
+    # 反过来，删不掉也只是留个垃圾文件，不能让已经成功的删除操作报错。
+    for target in doomed:
+        try:
+            size = _size(target)
+            target.unlink(missing_ok=True)
+            freed += size
+        except OSError:
+            logger.warning("图片文件删除失败（数据库已提交）：%s", target)
     return {"deleted": deleted, "freed_bytes": freed}
 
 
 async def delete_audio(session: AsyncSession, ids: list[int]) -> dict[str, int]:
     freed = 0
     deleted = 0
+    doomed: list[Path] = []
     for row in await session.scalars(select(Utterance).where(Utterance.id.in_(ids))):
         target = _safe(row.audio_path or "")
         if target is not None:
-            freed += _size(target)
-            target.unlink(missing_ok=True)
+            doomed.append(target)
         row.audio_path = None
         row.status = "pending"
         row.duration_ms = None
         row.audio_bytes = 0
         deleted += 1
     await session.commit()
+    # 同上：先提交再删文件，删不掉只记一条日志
+    for target in doomed:
+        try:
+            size = _size(target)
+            target.unlink(missing_ok=True)
+            freed += size
+        except OSError:
+            logger.warning("音频文件删除失败（数据库已提交）：%s", target)
     return {"deleted": deleted, "freed_bytes": freed}
 
 

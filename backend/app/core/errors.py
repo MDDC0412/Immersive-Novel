@@ -39,7 +39,7 @@ class ErrorCode:
     # 能力
     CAPABILITY_MISSING = "capability_missing"
 
-    # 预算与声音（M5）
+    # 预算与声音
     BUDGET_EXCEEDED = "budget_exceeded"
     VOICE_CLONE_UNSUPPORTED = "voice_clone_unsupported"
     VOICE_DESIGN_UNSUPPORTED = "voice_design_unsupported"

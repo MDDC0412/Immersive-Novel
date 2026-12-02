@@ -58,20 +58,25 @@ def _ext_of(data: bytes) -> str:
     )
 
 
-def _drop_files(book: Book, keep: Path | None = None) -> None:
-    """删掉这张书的所有旧封面，只保留 `keep`。"""
-    folder = paths.images_dir() / str(book.id)
-    if not folder.exists():
+def _unlink_cover(book: Book, relative: str | None) -> None:
+    """删掉指定的那一张旧封面。
+
+    **必须在数据库提交之后调用**，并且只删「这次被替换掉的那一个文件」——不按目录通配：
+    两个并发的换封面请求，通配删除会把对方刚提交的新文件也删掉，库里就指向一个不存在的图。
+    删不掉只记日志：换图已经成功，不该因为这个请求报 500。
+    """
+    if not relative:
         return
-    for candidate in folder.glob("cover-*"):
-        if keep is not None and candidate == keep:
-            continue
-        if candidate.is_file():
-            candidate.unlink(missing_ok=True)
+    try:
+        target = (paths.data_dir() / relative).resolve()
+        target.relative_to(paths.data_dir())
+        target.unlink(missing_ok=True)
+    except (OSError, ValueError):
+        logger.warning("旧封面清理失败（书 %s）：%s", book.id, relative)
 
 
 def _commit_new(book: Book, target: Path) -> None:
-    _drop_files(book, keep=target)
+    """只改库里的封面路径；旧文件由 `_unlink_cover` 在提交后清理。"""
     book.cover_path = paths.rel_to_data(target)
 
 
@@ -102,9 +107,12 @@ async def save_upload(
         # 浏览器给的类型不对也照样收：很多系统把 png 当 octet-stream
         logger.info("封面上传的 content-type 不是 image/*：%s", content_type)
     target = _write(book, data, ext)
+    previous = book.cover_path
     _commit_new(book, target)
     await session.commit()
     await session.refresh(book)
+    # 新封面已经落库，这时删被替换掉的那一张才安全
+    _unlink_cover(book, previous)
     return book
 
 
@@ -150,6 +158,7 @@ async def generate(session: AsyncSession, book: Book, *, description: str = "") 
 
     ext = _ext_of(result.data)
     target = _write(book, result.data, ext)
+    previous = book.cover_path
     _commit_new(book, target)
     await usage.record_image(
         session,
@@ -162,15 +171,19 @@ async def generate(session: AsyncSession, book: Book, *, description: str = "") 
     )
     await session.commit()
     await session.refresh(book)
+    # 提交成功后才清被替换掉的那张
+    _unlink_cover(book, previous)
     return book
 
 
 async def remove(session: AsyncSession, book: Book) -> Book:
     """删掉封面，卡片回到文字占位。"""
-    _drop_files(book)
+    previous = book.cover_path
     book.cover_path = ""
     await session.commit()
     await session.refresh(book)
+    # 库里已经清空，这时删文件才安全
+    _unlink_cover(book, previous)
     return book
 
 

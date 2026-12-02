@@ -1032,10 +1032,70 @@ system 提示虽然固定，但只占输入很小一部分，每章正文都不�
 - **导入梗概**（`POST /api/books/{id}/summaries/import`）：把外部免费模型生成的梗概贴进来，**零模型调用、零费用**。
   解析规则：带章号（`第12章` / `## 第12章` / `12.` / `[12]`，1 基）按目录编号落位；一个章号都没有时，
   按空行分段、从 `chapter_from` 顺序对应。范围三选一（单章 / 区间 / 全文），范围外条目计入 `out_of_range`。
+  **「全文」= `chapter_to: null`，上界取这本书最后一章的索引**（不是起始章）。
   默认只补缺失，`overwrite=True` 才替换梗概（同样保留角色/场景增量）。写入行 `model="imported"`、`prompt_key="imported"`。
   可选 `refresh_book_summary`：导入后强制重算一次全书梗概（一次 LLM 调用），否则全局路由仍用旧梗概。
 - **边界**：导入只补摘要层。章节层检索会把摘要命中的章选出来，但最终给模型的是**原文块**；
   所以这些章还需要分块 + 向量才能被问答引用。导入后接着点「开始 / 继续」即可，已有分块不会重做。
+
+### 8.7 全量评审后的行为修正（2026-12-02）
+
+用 `ocr`（Open Code Review）把整个仓库扫了一遍（184 文件 / 3.3 万行，589 条意见，报告在
+`docs/ocr-review/`）。以下六处是已经确认并修掉的行为缺陷，口径在此固定，别再改回去：
+
+| 位置 | 修正后的行为 | 测试 |
+|---|---|---|
+| 梗概导入的范围 | 「全文」= 上界取最后一章索引；此前 `chapter_to=None` 被当成 `= chapter_from`，只写第 1 章 | `test_import_summaries_all_scope_covers_whole_book` |
+| 梗概导入的重复 | 同一批里多条指向同一章时，暂存行参与查重：不覆盖就跳过，不撞主键、不整批回滚；`imported` 按「实际写过的章数」计数 | `test_import_summaries_duplicate_chapter_in_one_batch_does_not_rollback` |
+| 轻量 / 导入摘要的空场景 | `scenes_json="[]"` 表示「这次没产出场景」，不是「清空」：同步保留已有场景行与已出的图。**完整摘要**仍然按「少给就删尾部」处理 | `test_sync_chapter_keeps_scenes_for_sceneless_summaries` |
+| 倒排重建 | BM25 入队不复用 `done` 任务；本轮动过分块、或倒排缺失 / 上次失败 / 被取消，都会重排。「开始 / 继续」可以修复坏掉的关键词检索 | `test_bm25_repair_when_previous_job_is_done_or_canceled` |
+| 会话历史 | `list_messages` 取**最近** 200 条（倒序截断再翻回来），长会话不再只记得开头 | `test_list_messages_returns_latest_window` |
+| 切书表单 | `SummaryImport` 按 `book.id` 加 `key`，A 书粘的梗概不会被提交到 B 书 | 前端 typecheck（组件级，无单测） |
+
+### 8.8 并发竞态与事务顺序（2026-12-02，第二轮）
+
+上一轮评审里占比最大的两类问题，不是零散 bug，是两种写法习惯。规则先立在这里，新代码照此写：
+
+**前端：`composables/useLatest.ts`**
+任何「`await` 之后还要改状态」的地方，先领一个序号，回来时确认自己还是最新的：
+
+```ts
+const latest = useLatest();
+const token = latest.begin();
+const data = await api.load(id);
+if (!latest.isLatest(token)) return;   // 期间又发了新请求，这次结果作废
+state.value = data;
+```
+
+已接入：`player`（`load` / `refreshSpeech`）、`Reader.loadChapter`、`ChatPanel`（会话列表 / 消息 / patch 回写）、
+`ImageAssets`、`UsagePanel`、`ProviderForm.fetchModels`、`SceneBackground.swap`、`CoverDialog.removeCover`。
+
+三条配套约定：
+
+- **加载函数返回「是否真的落地」**：`Reader.loadChapter` 返回 `boolean`，自动连播据此决定要不要 `player.play()`，
+  否则被手动跳转顶掉后会把旧章重新开播。
+- **换章作废同章刷新，反向不成立**：`player.load()` 开始即 `refreshLatest.invalidate()`，在途的 `refreshSpeech` 结果不能盖住新章。
+- **`finally` 里的复位要无条件**：`ProviderForm` 的 `loadingModels` 若跟着 token 走，抽屉一关就永久卡在「拉取中…」。
+- **列表被顶掉要能被调用方感知**：`ChatPanel.loadChats` 返回 `boolean`，`ensureChat` / `removeChat` 据此收手，
+  否则会拿旧书的列表开会话、甚至凭空建一个新会话。
+- **离开页面要取消全局副作用**：`Reader` 卸载时既作废本地 token，也调 `player.cancelLoad()`，
+  否则已发出的 `player.load()` 回来仍会改写全局播放器。
+
+**后端：付费产物与它的下游一起提交**
+摘要 / 梗概是花钱换来的，不能「文本已落库、下游没做完、重试却判定已完成」：
+
+| 位置 | 修正 |
+|---|---|
+| 章节摘要 | 摘要行已提交但场景行缺失时，跳过路径用 `_repair_missing_scenes` 纯本地补齐（不再调模型），且只在这章一行场景都没有时补，避免覆盖手工改过的文案 |
+| 全书梗概 | `book_summary` 与书级向量在同一次提交里落地；`report()` 会 commit，所以不能提前赋值 |
+| 等待分块 | 等超时仍无分块时抛可重试错误，不再「假装做完了」 |
+| 场景入队 | 先入队再改 `image_status="queued"`；入队失败不会把章永久卡在排队中 |
+| 封面替换 | 先写新文件 → 提交新路径 → 再删旧文件（`_drop_stale`） |
+| 素材删除 | 先提交数据库 → 再 unlink；先删文件会留下「库里有记录、磁盘上没有」。unlink 失败只记日志、且不计入 `freed_bytes` |
+| 删书 | 删行 `flush` 后直接重算 df，与删书同一次提交；**失败必须 rollback**，否则书还在、状态却停在 `deleting`（调用方的 `_restore_status` 会找不到行） |
+| 封面旧文件 | 只删「这次被替换掉的那一个」，不按 `cover-*` 通配——并发换封面时通配删除会把对方刚提交的新文件也删掉 |
+| 场景状态回写 | 用条件 UPDATE（仅 `pending`/`failed` → `queued`），不直接赋值：worker 可能已经写入更晚的状态，无条件赋值会把它覆盖回「排队中」 |
+| 梗概导入计数 | `imported` / `skipped_existing` 都按**章**去重计数，`unmatched` 按**条目**计数，三者不能互相推导 |
 
 ---
 

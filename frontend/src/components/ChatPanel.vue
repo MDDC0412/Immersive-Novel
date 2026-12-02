@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 
 import { chatApi, type Chat, type ChatStep, type Citation, type Message } from "@/api/chat";
+import { useLatest } from "@/composables/useLatest";
 import { useCapabilityStore } from "@/stores/capability";
 
 /**
@@ -38,6 +39,10 @@ const listRef = ref<HTMLElement | null>(null);
 const hasBook = computed(() => typeof props.bookId === "number");
 const mode = computed(() => chat.value?.mode ?? (hasBook.value ? "companion" : "global"));
 const llmReady = computed(() => capability.snapshot?.providers?.llm?.state === "ready");
+
+// 切会话 / 切书时旧请求可能后到：只让最后一次的结果落地
+const chatsLatest = useLatest();
+const messagesLatest = useLatest();
 
 /**
  * 抽屉开关用本地 ref + v-model。
@@ -95,20 +100,28 @@ function rich(text: string): { bold: boolean; text: string }[] {
   return text.split("**").map((part, index) => ({ bold: index % 2 === 1, text: part }));
 }
 
-async function loadChats() {
-  chats.value = hasBook.value
+async function loadChats(): Promise<boolean> {
+  const token = chatsLatest.begin();
+  const rows = hasBook.value
     ? await chatApi.list({ bookId: props.bookId ?? undefined })
     : await chatApi.list({ globalOnly: true });
+  // 切书后旧书的会话列表不能回来盖住新书的
+  if (!chatsLatest.isLatest(token)) return false;
+  chats.value = rows;
+  return true;
 }
 
 async function openChat(target: Chat) {
   chat.value = target;
   showHistory.value = false;
+  // 上一段会话的在途消息请求整体作废
+  messagesLatest.invalidate();
   await reload();
 }
 
 async function ensureChat() {
-  await loadChats();
+  // 列表被更晚的请求顶掉时直接收手：否则会拿旧书的列表开会话，甚至凭空建一个新会话
+  if (!(await loadChats())) return;
   if (chats.value.length) {
     await openChat(chats.value[0]);
     return;
@@ -139,7 +152,7 @@ async function removeChat(target: Chat) {
   }
   await chatApi.remove(target.id);
   ElMessage.success("会话已删除");
-  await loadChats();
+  if (!(await loadChats())) return;
   if (chat.value?.id === target.id) {
     if (chats.value.length) await openChat(chats.value[0]);
     else await createChat();
@@ -163,8 +176,13 @@ async function removeMessage(message: Message) {
 }
 
 async function reload() {
-  if (!chat.value) return;
-  messages.value = await chatApi.messages(chat.value.id);
+  const id = chat.value?.id;
+  if (!id) return;
+  const token = messagesLatest.begin();
+  const rows = await chatApi.messages(id);
+  // 期间切了会话 / 切了书：这批消息不是当前会话的，丢掉
+  if (!messagesLatest.isLatest(token) || chat.value?.id !== id) return;
+  messages.value = rows;
   const last = [...messages.value].reverse().find((item) => item.role === "assistant");
   steps.value = last?.steps ?? [];
   citations.value = last?.citations ?? [];
@@ -178,12 +196,18 @@ async function scrollToEnd() {
 }
 
 async function setMode(next: "companion" | "global") {
-  if (!chat.value || mode.value === next) return;
+  const target = chat.value;
+  if (!target || mode.value === next) return;
   if (next === "companion" && !hasBook.value) {
     ElMessage.info("陪读模式要先打开一本书");
     return;
   }
-  chat.value = await chatApi.patch(chat.value.id, { mode: next });
+  const updated = await chatApi.patch(target.id, { mode: next }).catch((err: unknown) => {
+    ElMessage.error(err instanceof Error ? err.message : "切换模式失败");
+    return null;
+  });
+  if (!updated || chat.value?.id !== target.id) return;
+  chat.value = updated;
   scopeText.value = "";
 }
 
@@ -272,9 +296,12 @@ function applyPreset(preset: (typeof RETRIEVAL_PRESETS)[number]) {
 }
 
 async function saveRetrieval() {
-  if (!chat.value) return;
+  const target = chat.value;
+  if (!target) return;
   try {
-    chat.value = await chatApi.patch(chat.value.id, { retrieval: retrieval.value });
+    const updated = await chatApi.patch(target.id, { retrieval: retrieval.value });
+    if (chat.value?.id !== target.id) return;
+    chat.value = updated;
     retrievalOpen.value = false;
     ElMessage.success("召回强度已保存，下一次提问生效");
   } catch (err) {

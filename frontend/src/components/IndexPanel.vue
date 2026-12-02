@@ -344,6 +344,7 @@ onBeforeUnmount(() => window.clearInterval(timer));
       <hr />
 
       <SummaryImport
+        :key="props.book.id"
         :book-id="props.book.id"
         :chapter-count="status.chapter_count"
         @imported="refresh"

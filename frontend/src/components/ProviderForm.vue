@@ -3,6 +3,7 @@ import { computed, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 
 import { providersApi, type Provider, type ProviderIn, type ProviderUpdate } from "@/api/providers";
+import { useLatest } from "@/composables/useLatest";
 
 /**
  * 供应商表单（新建 / 编辑）。
@@ -34,7 +35,7 @@ const KIND_LABEL: Record<string, string> = {
 
 /**
  * 计价字段。字段名严格沿用需求 §3.10（`input_per_1m` / `output_per_1m` / `per_1m_tokens` /
- * `per_1k_requests` / `per_1m_chars` / `per_image`），M4 加生图、TTS 计价时直接在这里补一行即可。
+ * `per_1k_requests` / `per_1m_chars` / `per_image`），加生图、TTS 计价时直接在这里补一行即可。
  * 留空 = 该项不参与计算（成本预估会把它列进「未计入」，不假装免费）。
  */
 const PRICE_FIELDS: Record<string, { key: string; label: string; hint?: string }[]> = {
@@ -67,6 +68,8 @@ const models = ref<string[]>([]);
 const modelQuery = ref("");
 const limitsDetected = ref<boolean | null>(null);
 const loadingModels = ref(false);
+/** 拉模型列表的竞态：抽屉关掉 / 换供应商时旧响应不能落地 */
+const modelsLatest = useLatest();
 const saving = ref(false);
 
 /**
@@ -104,6 +107,9 @@ function pickFirstMatch() {
 watch(
   () => [props.open, props.editing, props.kind] as const,
   ([open, editing, kind]) => {
+    // 抽屉关掉或换供应商：在途的拉模型请求整体作废
+    modelsLatest.invalidate();
+    loadingModels.value = false;
     if (!open) return;
     apiKey.value = "";
     models.value = [];
@@ -221,9 +227,13 @@ async function fetchModels() {
     ElMessage.info("先保存一次，再来拉模型列表");
     return;
   }
+  const providerId = props.editing.id;
+  const token = modelsLatest.begin();
   loadingModels.value = true;
   try {
-    const result = await providersApi.models(props.editing.id);
+    const result = await providersApi.models(providerId);
+    // 抽屉可能已经关掉或换成了另一个供应商：旧响应不能再写回来
+    if (!modelsLatest.isLatest(token) || !props.open || props.editing?.id !== providerId) return;
     models.value = (result.models ?? []).map((item) => item.id);
     limitsDetected.value = result.limits_detected;
     const hit = (result.models ?? []).find((item) => item.id === form.value.model);
@@ -231,9 +241,12 @@ async function fetchModels() {
     if (hit?.max_output_tokens) form.value.max_output_tokens = hit.max_output_tokens;
     ElMessage.success(`拿到 ${models.value.length} 个模型`);
   } catch (err) {
+    if (!modelsLatest.isLatest(token) || !props.open) return;
     ElMessage.error(err instanceof Error ? err.message : "拉取模型列表失败");
   } finally {
-    loadingModels.value = false;
+    // 抽屉关闭 / 换供应商时，上面的 watch 已经把 loadingModels 复位并作废了本次请求；
+    // 这里只让最新一次请求收尾，避免旧请求提前落地清掉仍在进行的最新请求的「拉取中」。
+    if (modelsLatest.isLatest(token)) loadingModels.value = false;
   }
 }
 

@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
 
 import { usageApi, type UsageOut } from "@/api/usage";
+import { useLatest } from "@/composables/useLatest";
 
 /**
  * 用量面板：预估之外的真实账单。
@@ -46,17 +47,23 @@ function qtyText(key: string, qty: number) {
   return `${Math.round(qty)} 次`;
 }
 
+const latest = useLatest();
+
 async function load() {
+  const token = latest.begin();
+  const group = groupBy.value;
   loading.value = true;
   try {
-    data.value = await usageApi.summary({
-      from: fromIso(),
-      group_by: groupBy.value,
-    });
+    const result = await usageApi.summary({ from: fromIso(), group_by: group });
+    // 连续切筛选时，先发的那次可能后到，不能让它盖住新分组
+    if (!latest.isLatest(token)) return;
+    data.value = result;
   } catch (err) {
+    if (!latest.isLatest(token)) return;
     ElMessage.error(err instanceof Error ? err.message : "读取用量失败");
   } finally {
-    loading.value = false;
+    // 只有最新一次请求负责收尾：旧请求提前落地时不能清掉仍在进行的新请求的加载态
+    if (latest.isLatest(token)) loading.value = false;
   }
 }
 

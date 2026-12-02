@@ -13,7 +13,7 @@ const router = useRouter();
   <div class="usage-view">
     <header class="page-head">
       <div>
-        <span class="kicker">M5 · COST</span>
+        <span class="kicker">IMMERSIVE NOVEL</span>
         <h1>用量与预算</h1>
         <p class="sub">账单是真相，预估值是参考。超限只暂停、不删除，随时可以恢复。</p>
       </div>

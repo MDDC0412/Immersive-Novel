@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,6 +28,9 @@ from app.services.tts import voices as voice_service
 router = APIRouter(prefix="/api", tags=["speech"])
 
 _MEDIA = {"mp3": "audio/mpeg", "wav": "audio/wav", "m4a": "audio/mp4"}
+
+# auto/cloud = 按配置的音色走（云端会计费）；edge = 强制免费 Edge；browser = 交给浏览器本地朗读
+EngineOverride = Literal["auto", "browser", "edge", "cloud"]
 
 
 async def _name_maps(session: AsyncSession, book_id: int) -> tuple[dict[int, str], dict[int, str]]:
@@ -51,7 +56,53 @@ def _to_out(
     *,
     mode: str,
     provider: Provider | None = None,
+    override: str = "auto",
 ) -> UtteranceOut:
+    if override == "browser":
+        # 用户选择「降级为浏览器」：一律不走服务端，也不谈就绪
+        return UtteranceOut(
+            id=item.id,
+            idx=item.idx,
+            seg_idx=item.seg_idx,
+            text=item.text,
+            kind=item.kind,
+            char_start=item.char_start,
+            char_end=item.char_end,
+            duration_ms=item.duration_ms,
+            ready=False,
+            audio_url=None,
+            speaker_id=item.speaker_id,
+            speaker_name=speakers.get(item.speaker_id or -1, ""),
+            voice_profile_id=profile.id,
+            voice_name="浏览器朗读",
+            engine="browser",
+            browser_voice=voice_service.browser_voice(profile),
+        )
+
+    if override == "edge":
+        # 用户选择「降级为 Edge」：指纹换成免费 Edge，就绪与地址都按它算
+        signature = voice_service.edge_fallback_signature()
+        return UtteranceOut(
+            id=item.id,
+            idx=item.idx,
+            seg_idx=item.seg_idx,
+            text=item.text,
+            kind=item.kind,
+            char_start=item.char_start,
+            char_end=item.char_end,
+            duration_ms=item.duration_ms,
+            ready=tts.cached_audio_path(item, signature) is not None,
+            audio_url=(
+                f"/api/utterances/{item.id}/audio?engine=edge&v={signature}" if item.id else None
+            ),
+            speaker_id=item.speaker_id,
+            speaker_name=speakers.get(item.speaker_id or -1, ""),
+            voice_profile_id=profile.id,
+            voice_name="Edge 朗读",
+            engine="edge",
+            browser_voice="",
+        )
+
     engine = (
         "browser"
         if voice_service.is_browser(profile)
@@ -90,7 +141,11 @@ def _to_out(
 
 
 async def _wrap(
-    session: AsyncSession, book_id: int, chapter_id: int, items: list[Utterance]
+    session: AsyncSession,
+    book_id: int,
+    chapter_id: int,
+    items: list[Utterance],
+    override: str = "auto",
 ) -> ChapterSpeech:
     speakers, _voices = await _name_maps(session, book_id)
     providers = await _providers(session)
@@ -100,22 +155,28 @@ async def _wrap(
         item.id: await voice_service.resolve_for_utterance(session, item, profiles)
         for item in items
     }
+    out = [
+        _to_out(
+            item,
+            speakers,
+            resolved[item.id],
+            mode=mode,
+            provider=providers.get(resolved[item.id].provider_id or -1),
+            override=override,
+        )
+        for item in items
+    ]
+    # 待生成 = 当前模式下「还需要服务端合成」的句子（浏览器模式不需要，不算）
+    pending = [u for u in out if not u.ready and u.engine != "browser"]
     first = resolved[items[0].id] if items else None
     return ChapterSpeech(
         chapter_id=chapter_id,
         # 章的 voice 只说「第一句实际用的音色」，不要拿 utterances.voice 的旧值
         mode=mode,
         voice=voice_service.effective_voice(first) if first is not None else "",
-        utterances=[
-            _to_out(
-                item,
-                speakers,
-                resolved[item.id],
-                mode=mode,
-                provider=providers.get(resolved[item.id].provider_id or -1),
-            )
-            for item in items
-        ],
+        utterances=out,
+        pending_count=len(pending),
+        pending_chars=sum(len(u.text) for u in pending),
     )
 
 
@@ -134,34 +195,47 @@ async def speech_stats(
 
 @router.post("/books/{book_id}/chapters/{idx}/speech", response_model=ChapterSpeech)
 async def prepare_speech(
-    book_id: int, idx: int, session: AsyncSession = Depends(get_session)
+    book_id: int,
+    idx: int,
+    engine: EngineOverride = Query(
+        default="auto", description="auto/cloud=按音色配置；edge=免费 Edge；browser=浏览器本地"
+    ),
+    session: AsyncSession = Depends(get_session),
 ) -> ChapterSpeech:
     """建立该章的句子表（幂等）。不在这里合成音频，避免开章就卡十几秒。"""
     chapter = await library.get_chapter(session, book_id, idx)
     segments = await library.get_segments(session, chapter.id)
     items = await tts.prepare_chapter(session, chapter, segments)
-    return await _wrap(session, book_id, chapter.id, items)
+    return await _wrap(session, book_id, chapter.id, items, engine)
 
 
 @router.get("/books/{book_id}/chapters/{idx}/speech", response_model=ChapterSpeech)
 async def get_speech(
-    book_id: int, idx: int, session: AsyncSession = Depends(get_session)
+    book_id: int,
+    idx: int,
+    engine: EngineOverride = Query(default="auto"),
+    session: AsyncSession = Depends(get_session),
 ) -> ChapterSpeech:
     chapter = await library.get_chapter(session, book_id, idx)
     items = await tts.list_utterances(session, chapter.id)
-    return await _wrap(session, book_id, chapter.id, items)
+    return await _wrap(session, book_id, chapter.id, items, engine)
 
 
 @router.get("/utterances/{utterance_id}/audio")
 async def get_audio(
-    utterance_id: int, session: AsyncSession = Depends(get_session)
+    utterance_id: int,
+    engine: Literal["auto", "edge"] = Query(default="auto", description="edge = 免费 Edge 兜底"),
+    session: AsyncSession = Depends(get_session),
 ) -> FileResponse:
-    """按需合成并返回音频；同一句只会合成一次。"""
+    """按需合成并返回音频；同一句只会合成一次。
+
+    `engine=edge` 是**免费降级**路径：不碰云端供应商、不计费。
+    """
     item = await session.get(Utterance, utterance_id)
     if item is None:
         raise AppError(ErrorCode.NOT_FOUND, "这句话不存在", status_code=404)
 
-    target = await tts.ensure_audio(session, item)
+    target = await tts.ensure_audio(session, item, engine=engine)
     media = _MEDIA.get(item.audio_format, "audio/mpeg")
     # URL 里带音色指纹，同一句换音色后地址就变了；因此这里的缓存可以放心长留
     return FileResponse(

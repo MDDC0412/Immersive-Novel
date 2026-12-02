@@ -24,6 +24,11 @@ export type CoverGenerateIn = components["schemas"]["CoverGenerateIn"];
 export type SummaryImportIn = components["schemas"]["SummaryImportIn"];
 export type SummaryImportOut = components["schemas"]["SummaryImportOut"];
 
+/** 朗读引擎：auto/cloud=按音色配置（云端计费）；edge=免费 Edge；browser=浏览器本机 */
+export type SpeechEngine = "auto" | "browser" | "edge" | "cloud";
+/** 朗读策略：读到「本章还有句子没预生成」时怎么办；inherit = 跟随全局设置 */
+export type TtsPolicy = "inherit" | "ask" | "browser" | "edge" | "cloud";
+
 export const booksApi = {
   list: () => getJson<Book[]>("/api/books"),
   get: (id: number) => getJson<Book>(`/api/books/${id}`),
@@ -38,8 +43,14 @@ export const booksApi = {
   chapter: (id: number, idx: number) =>
     getJson<ChapterDetail>(`/api/books/${id}/chapters/${idx}`),
   capability: () => getJson<Capability>("/api/capability"),
-  prepareSpeech: (id: number, idx: number) =>
-    request<ChapterSpeech>(`/api/books/${id}/chapters/${idx}/speech`, { method: "POST" }),
+  prepareSpeech: (id: number, idx: number, engine?: SpeechEngine) =>
+    request<ChapterSpeech>(
+      `/api/books/${id}/chapters/${idx}/speech${engine ? `?engine=${engine}` : ""}`,
+      { method: "POST" },
+    ),
+  /** 本书的朗读策略；inherit = 跟随全局设置。 */
+  setTtsPolicy: (id: number, policy: TtsPolicy) =>
+    patchJson<Book>(`/api/books/${id}/tts-policy`, { policy }),
   /** 每章「当前音色已合成句数 / 总句数」，目录用它加粗已预生成的章节。 */
   speechStats: (id: number) =>
     getJson<ChapterSpeechStats[]>(`/api/books/${id}/speech/stats`),

@@ -196,3 +196,55 @@ def test_audio_without_tts_returns_503(client, monkeypatch):
 
 def test_audio_unknown_utterance(client):
     assert client.get("/api/utterances/999999/audio").status_code == 404
+
+
+def test_tts_policy_is_per_book_and_inheritable(client):
+    """朗读策略存在书里；inherit 表示清除覆盖、跟随全局。"""
+    book_id = _upload(client, "policy")
+    assert client.get(f"/api/books/{book_id}").json()["tts_policy"] is None
+
+    resp = client.patch(f"/api/books/{book_id}/tts-policy", json={"policy": "edge"})
+    assert resp.status_code == 200
+    assert resp.json()["tts_policy"] == "edge"
+
+    cleared = client.patch(f"/api/books/{book_id}/tts-policy", json={"policy": "inherit"})
+    assert cleared.json()["tts_policy"] is None
+
+
+def test_global_tts_policy_setting_roundtrip(client):
+    before = client.get("/api/settings").json()["tts_playback_policy"]
+    assert before in {"ask", "browser", "edge", "cloud"}
+
+    updated = client.put("/api/settings", json={"tts_playback_policy": "browser"}).json()
+    assert updated["tts_playback_policy"] == "browser"
+    client.put("/api/settings", json={"tts_playback_policy": before})
+
+
+def test_speech_engine_override_browser_and_edge(client, monkeypatch):
+    """降级两条路：browser 不走服务端、也不计入待生成；edge 指向免费兜底端点。"""
+    monkeypatch.setattr(edge, "available", lambda: True)
+    book_id = _upload(client, "engine")
+
+    browser = client.post(f"/api/books/{book_id}/chapters/0/speech?engine=browser").json()
+    assert browser["utterances"]
+    assert all(u["engine"] == "browser" and u["audio_url"] is None for u in browser["utterances"])
+    assert browser["pending_count"] == 0
+    assert browser["pending_chars"] == 0
+
+    edge_body = client.post(f"/api/books/{book_id}/chapters/0/speech?engine=edge").json()
+    assert all(u["engine"] == "edge" for u in edge_body["utterances"])
+    assert all("engine=edge" in u["audio_url"] for u in edge_body["utterances"])
+    # 一句都还没合成：整个章节都算「待预生成」
+    assert edge_body["pending_count"] == len(edge_body["utterances"])
+    assert edge_body["pending_chars"] == sum(len(u["text"]) for u in edge_body["utterances"])
+
+
+def test_auto_engine_reports_pending_chars(client, monkeypatch):
+    """默认档位下也要如实报「本章还差多少字没合成」，播放前弹窗靠它估价。"""
+    monkeypatch.setattr(edge, "available", lambda: True)
+    book_id = _upload(client, "pending")
+    body = client.post(f"/api/books/{book_id}/chapters/0/speech").json()
+
+    not_ready = [u for u in body["utterances"] if not u["ready"] and u["engine"] != "browser"]
+    assert body["pending_count"] == len(not_ready)
+    assert body["pending_chars"] == sum(len(u["text"]) for u in not_ready)

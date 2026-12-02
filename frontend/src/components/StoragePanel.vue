@@ -21,6 +21,7 @@ const form = reactive({
   audio_disk_cap_mb: 2048,
   prefetch_scope: "current" as "current" | "next_n" | "range" | "all",
   prefetch_next_n: 1,
+  tts_playback_policy: "ask" as "ask" | "browser" | "edge" | "cloud",
 });
 
 /** 后端存 UTC；展示时换成本地时间，别把 ISO 串直接糊在界面上。 */
@@ -46,6 +47,8 @@ async function load() {
     form.audio_disk_cap_mb = value.audio_disk_cap_mb;
     form.prefetch_scope = (value.prefetch_scope as typeof form.prefetch_scope) ?? "current";
     form.prefetch_next_n = value.prefetch_next_n;
+    form.tts_playback_policy =
+      (value.tts_playback_policy as typeof form.tts_playback_policy) ?? "ask";
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : "读取设置失败");
   } finally {
@@ -62,6 +65,7 @@ async function save() {
       audio_disk_cap_mb: form.audio_disk_cap_mb,
       prefetch_scope: form.prefetch_scope,
       prefetch_next_n: form.prefetch_next_n,
+      tts_playback_policy: form.tts_playback_policy,
     });
     ElMessage.success("已保存");
   } catch (err) {
@@ -140,6 +144,15 @@ onMounted(() => void load());
           :max="50"
           style="margin-left: 12px"
         />
+      </el-form-item>
+      <el-form-item label="读到未预生成章节">
+        <el-select v-model="form.tts_playback_policy" style="width: 220px">
+          <el-option label="每次询问（默认）" value="ask" />
+          <el-option label="浏览器朗读 · 免费" value="browser" />
+          <el-option label="Edge 朗读 · 免费" value="edge" />
+          <el-option label="继续云端 TTS · 计费" value="cloud" />
+        </el-select>
+        <span class="sp-hint">书的单独设置优先于这里</span>
       </el-form-item>
       <el-form-item>
         <button class="ghost primary" :disabled="saving" @click="save">

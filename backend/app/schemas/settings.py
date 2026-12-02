@@ -7,6 +7,8 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 PrefetchScope = Literal["current", "next_n", "range", "all"]
+# 朗读策略：ask=每次询问，browser=浏览器本机，edge=服务端 Edge（免费），cloud=云端按需（计费）
+PlaybackPolicy = Literal["ask", "browser", "edge", "cloud"]
 
 
 class SettingsOut(BaseModel):
@@ -16,6 +18,7 @@ class SettingsOut(BaseModel):
     prefetch_scope: PrefetchScope = "current"
     prefetch_next_n: int = 1
     voice_risk_ack: bool = False
+    tts_playback_policy: PlaybackPolicy = "ask"
     last_cleanup_at: str = ""
 
 
@@ -26,6 +29,7 @@ class SettingsUpdate(BaseModel):
     prefetch_scope: PrefetchScope | None = None
     prefetch_next_n: int | None = Field(default=None, ge=1, le=50)
     voice_risk_ack: bool | None = None
+    tts_playback_policy: PlaybackPolicy | None = None
 
 
 class CleanupOut(BaseModel):

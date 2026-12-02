@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_serializer
+
+# 每本书的朗读策略；inherit = 跟随全局设置
+TtsPolicy = Literal["inherit", "ask", "browser", "edge", "cloud"]
 
 
 class BookOut(BaseModel):
@@ -18,6 +22,8 @@ class BookOut(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     # 封面地址带版本号（文件名里的随机串），换封面后 URL 自动变，不用清浏览器缓存
     cover_url: str | None = None
+    # 本书的朗读策略；None = 跟随全局设置
+    tts_policy: str | None = None
     created_at: datetime
 
     @field_serializer("created_at")
@@ -32,6 +38,12 @@ class CoverGenerateIn(BaseModel):
     """生成封面：描述可选，不填就用书名/作者兜底。"""
 
     description: str = Field(default="", max_length=600)
+
+
+class TtsPolicyIn(BaseModel):
+    """设置本书的朗读策略；inherit = 清除覆盖、跟随全局。"""
+
+    policy: TtsPolicy
 
 
 class ChapterSummary(BaseModel):

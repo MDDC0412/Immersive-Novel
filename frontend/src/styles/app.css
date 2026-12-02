@@ -2409,3 +2409,24 @@ select option {
     margin-top: 5vh;
   }
 }
+
+/* ---------- 朗读策略确认框（未预生成章节） ---------- */
+.policy-hint {
+  margin: 0 0 14px;
+  line-height: 1.75;
+  color: var(--ink-2);
+}
+
+.policy-choices {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.policy-remember {
+  margin-top: 2px;
+  color: var(--ink-2);
+  font-size: 13px;
+}

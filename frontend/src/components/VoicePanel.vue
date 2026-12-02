@@ -10,7 +10,13 @@ import {
   VideoPlay,
 } from "@element-plus/icons-vue";
 
-import { booksApi, type ChapterSpeech, type ChapterSummary, type Progress } from "@/api/books";
+import {
+  booksApi,
+  type ChapterSpeech,
+  type ChapterSummary,
+  type Progress,
+  type TtsPolicy,
+} from "@/api/books";
 import { charactersApi, type Character } from "@/api/characters";
 import {
   voicesApi,
@@ -64,6 +70,8 @@ const chapters = ref<ChapterSummary[]>([]);
 const progress = ref<Progress | null>(null);
 const budgetRemaining = ref<number | null>(null);
 const budgetKnown = ref(false);
+/** 本书的朗读策略：读到「未预生成」的章节时怎么办；inherit = 跟随全局。 */
+const bookPolicy = ref<TtsPolicy>("inherit");
 const prefetchForm = reactive({
   scope: "current" as "current" | "next_n" | "range" | "all",
   next_n: 1,
@@ -604,13 +612,15 @@ async function openPrefetch() {
   prefetchLoading.value = true;
   budgetKnown.value = false;
   try {
-    const [chapterList, current, status] = await Promise.all([
+    const [chapterList, current, status, book] = await Promise.all([
       chapters.value.length ? Promise.resolve(chapters.value) : booksApi.chapters(props.bookId),
       booksApi.progress(props.bookId),
       usageApi.status(),
+      booksApi.get(props.bookId),
     ]);
     chapters.value = chapterList;
     progress.value = current;
+    bookPolicy.value = (book.tts_policy as TtsPolicy | null) ?? "inherit";
     budgetKnown.value = true;
     const remaining = (status.policies ?? [])
       .map((item) => item.remaining)
@@ -626,6 +636,12 @@ async function openPrefetch() {
 }
 
 async function submitPrefetch() {
+  // 先把「读到未预生成章节时怎么办」存下来：这是本书的长期偏好，与本次预生成一起确认
+  try {
+    await booksApi.setTtsPolicy(props.bookId, bookPolicy.value);
+  } catch {
+    // 存不上不影响预生成本身
+  }
   const body: SpeechPrefetchIn = {
     scope: prefetchForm.scope,
     next_n: Math.max(1, prefetchForm.next_n),
@@ -1039,6 +1055,19 @@ onBeforeUnmount(() => {
           <p class="vp-inline-tip">
             同时发给 TTS 的句子数，用来把等待时间叠起来；每句仍是独立音频，句级高亮、拖动、逐句纠正都不受影响。
             上游 429 限流时调到 1–2 路。
+          </p>
+        </el-form-item>
+        <el-form-item label="读到未预生成">
+          <el-select v-model="bookPolicy" style="width: 100%">
+            <el-option label="跟随全局设置" value="inherit" />
+            <el-option label="每次询问（默认）" value="ask" />
+            <el-option label="浏览器朗读 · 免费，音质一般" value="browser" />
+            <el-option label="Edge 朗读 · 服务端合成，免费" value="edge" />
+            <el-option label="继续云端 TTS · 按字符计费" value="cloud" />
+          </el-select>
+          <p class="vp-inline-tip">
+            阅读进度走到还没预生成的章节时怎么处理。选择会记在本书上，之后不再打扰；
+            想恢复询问，选「每次询问」即可。
           </p>
         </el-form-item>
         <p class="vp-plan">

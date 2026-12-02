@@ -46,6 +46,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{book_id}/tts-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set Tts Policy
+         * @description 设置本书的朗读策略。
+         *
+         *     读到「本章还有句子没预生成音频」时按它处理：每次询问 / 浏览器 / Edge / 云端。
+         *     `inherit` 表示清除覆盖、跟随全局设置（`app_settings.tts_playback_policy`）。
+         */
+        patch: operations["set_tts_policy_api_books__book_id__tts_policy_patch"];
+        trace?: never;
+    };
     "/api/books/{book_id}/cover": {
         parameters: {
             query?: never;
@@ -362,6 +385,8 @@ export interface paths {
         /**
          * Get Audio
          * @description 按需合成并返回音频；同一句只会合成一次。
+         *
+         *     `engine=edge` 是**免费降级**路径：不碰云端供应商、不计费。
          */
         get: operations["get_audio_api_utterances__utterance_id__audio_get"];
         put?: never;
@@ -1732,6 +1757,8 @@ export interface components {
             warnings?: string[];
             /** Cover Url */
             cover_url?: string | null;
+            /** Tts Policy */
+            tts_policy?: string | null;
             /** Created At */
             created_at: string;
         };
@@ -1985,6 +2012,16 @@ export interface components {
             voice: string;
             /** Utterances */
             utterances: components["schemas"]["UtteranceOut"][];
+            /**
+             * Pending Count
+             * @default 0
+             */
+            pending_count: number;
+            /**
+             * Pending Chars
+             * @default 0
+             */
+            pending_chars: number;
         };
         /**
          * ChapterSpeechStats
@@ -3632,6 +3669,12 @@ export interface components {
              */
             voice_risk_ack: boolean;
             /**
+             * Tts Playback Policy
+             * @default ask
+             * @enum {string}
+             */
+            tts_playback_policy: "ask" | "browser" | "edge" | "cloud";
+            /**
              * Last Cleanup At
              * @default
              */
@@ -3651,6 +3694,8 @@ export interface components {
             prefetch_next_n?: number | null;
             /** Voice Risk Ack */
             voice_risk_ack?: boolean | null;
+            /** Tts Playback Policy */
+            tts_playback_policy?: ("ask" | "browser" | "edge" | "cloud") | null;
         };
         /**
          * SpeechPrefetchIn
@@ -3804,6 +3849,17 @@ export interface components {
             chapter_to: number;
             /** Book Summary Job Id */
             book_summary_job_id?: number | null;
+        };
+        /**
+         * TtsPolicyIn
+         * @description 设置本书的朗读策略；inherit = 清除覆盖、跟随全局。
+         */
+        TtsPolicyIn: {
+            /**
+             * Policy
+             * @enum {string}
+             */
+            policy: "inherit" | "ask" | "browser" | "edge" | "cloud";
         };
         /** UsageBucket */
         UsageBucket: {
@@ -4277,6 +4333,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BookDeleteOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_tts_policy_api_books__book_id__tts_policy_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                book_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TtsPolicyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookOut"];
                 };
             };
             /** @description Validation Error */
@@ -4863,7 +4954,9 @@ export interface operations {
     };
     get_speech_api_books__book_id__chapters__idx__speech_get: {
         parameters: {
-            query?: never;
+            query?: {
+                engine?: "auto" | "browser" | "edge" | "cloud";
+            };
             header?: never;
             path: {
                 book_id: number;
@@ -4895,7 +4988,10 @@ export interface operations {
     };
     prepare_speech_api_books__book_id__chapters__idx__speech_post: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description auto/cloud=按音色配置；edge=免费 Edge；browser=浏览器本地 */
+                engine?: "auto" | "browser" | "edge" | "cloud";
+            };
             header?: never;
             path: {
                 book_id: number;
@@ -4927,7 +5023,10 @@ export interface operations {
     };
     get_audio_api_utterances__utterance_id__audio_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description edge = 免费 Edge 兜底 */
+                engine?: "auto" | "edge";
+            };
             header?: never;
             path: {
                 utterance_id: number;

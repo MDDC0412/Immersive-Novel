@@ -128,6 +128,11 @@ def profile_signature(profile: VoiceProfile, provider: Provider | None = None) -
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
 
 
+def edge_fallback_signature() -> str:
+    """强制走免费 Edge 兜底时的音频指纹（默认 Edge 旁白，与 `profile_signature` 同算法）。"""
+    return hashlib.sha1(f"edge|{edge.DEFAULT_VOICE}".encode()).hexdigest()[:12]
+
+
 async def list_profiles(session: AsyncSession, book_id: int) -> list[VoiceProfile]:
     rows = await session.scalars(
         select(VoiceProfile)

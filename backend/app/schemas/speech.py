@@ -33,6 +33,9 @@ class ChapterSpeech(BaseModel):
     mode: str = Field(description="edge=服务端音频；browser=前端 speechSynthesis 兜底")
     voice: str
     utterances: list[UtteranceOut]
+    # 「本章还有多少句子没预生成」：播放前的确认弹窗用它算字数与预计花费
+    pending_count: int = 0
+    pending_chars: int = 0
 
 
 class SpeechPrefetchIn(BaseModel):

@@ -25,6 +25,7 @@ def _to_out(values: dict[str, str]) -> SettingsOut:
         prefetch_scope=values.get("prefetch_scope") or "current",  # type: ignore[arg-type]
         prefetch_next_n=int(values.get("prefetch_next_n") or 1),
         voice_risk_ack=values.get("voice_risk_ack") == "1",
+        tts_playback_policy=values.get("tts_playback_policy") or "ask",  # type: ignore[arg-type]
         last_cleanup_at=values.get("last_cleanup_at") or "",
     )
 

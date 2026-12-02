@@ -23,6 +23,9 @@ DEFAULTS: dict[str, str] = {
     "prefetch_next_n": "1",
     # 「>3 个自定义音色」风险提示是否已确认
     "voice_risk_ack": "0",
+    # 朗读策略：读到「本章还有句子没预生成音频」时怎么办
+    # ask / browser / edge / cloud（按书可覆盖，存在 books.tts_policy）
+    "tts_playback_policy": "ask",
     # 上次音频清理时间（UTC ISO）
     "last_cleanup_at": "",
 }

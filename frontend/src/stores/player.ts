@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 
-import { booksApi, type ChapterSpeech, type Segment, type Utterance } from "@/api/books";
+import { booksApi, type ChapterSpeech, type Segment, type SpeechEngine, type Utterance } from "@/api/books";
 import { useLatest } from "@/composables/useLatest";
 
 // 音频元素放在模块作用域：它不是响应式状态，也不该进 devtools
@@ -40,6 +40,8 @@ export const usePlayerStore = defineStore("player", {
     rate: 1,
     /** 每播完一章 +1。界面据此决定要不要「无感」进下一章（开关由用户决定）。 */
     finishedSeq: 0,
+    /** 本章用的朗读引擎：auto/cloud 走配置音色（计费），edge/browser 是免费降级。 */
+    engine: "auto" as SpeechEngine,
   }),
 
   getters: {
@@ -68,7 +70,7 @@ export const usePlayerStore = defineStore("player", {
       bookId: number,
       chapterIdx: number,
       segments: Segment[],
-      options: { reset?: boolean } = {},
+      options: { reset?: boolean; engine?: SpeechEngine } = {},
     ) {
       this.stop();
       this.bookId = bookId;
@@ -79,9 +81,10 @@ export const usePlayerStore = defineStore("player", {
       this.loading = true;
       // 换章了：同章刷新的在途结果已经没意义，先作废掉
       refreshLatest.invalidate();
+      this.engine = options.engine ?? "auto";
       const token = loadLatest.begin();
       try {
-        const speech = await booksApi.prepareSpeech(bookId, chapterIdx);
+        const speech = await booksApi.prepareSpeech(bookId, chapterIdx, this.engine);
         // 双保险：序号最新，且落地时这一章仍是本次请求的那一章
         if (
           !loadLatest.isLatest(token) ||
@@ -116,6 +119,8 @@ export const usePlayerStore = defineStore("player", {
             engine: "browser",
             browser_voice: "",
           })),
+          pending_count: 0,
+          pending_chars: 0,
         };
       } finally {
         // 只有仍是最新的那次请求才允许动 loading：
@@ -148,7 +153,7 @@ export const usePlayerStore = defineStore("player", {
       if (!bookId) return;
       const token = refreshLatest.begin();
       try {
-        const speech = await booksApi.prepareSpeech(bookId, chapterIdx);
+        const speech = await booksApi.prepareSpeech(bookId, chapterIdx, this.engine);
         // 刷新期间可能已经换书 / 换章，旧章节的句子表不能盖上来。
         // 注意：`load()` 与这里是两个并发入口，`load` 开始时会作废刷新，
         // 反向不成立——刷新永远不该顶掉一次换章。

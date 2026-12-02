@@ -79,6 +79,9 @@ class Book(Base):
     chunk_strategy: Mapped[str] = mapped_column(String(16), default="recursive")
     # 封面：相对 data/ 的路径（data/images/<book_id>/cover-*.png）；空 = 用文字占位
     cover_path: Mapped[str] = mapped_column(String(300), default="")
+    # 朗读策略：本章未预生成时怎么办。空 = 跟随全局设置
+    # （ask / browser / edge / cloud，见 db/migrations/0016_tts_policy.sql）
+    tts_policy: Mapped[str | None] = mapped_column(String(16), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     chapters: Mapped[list[Chapter]] = relationship(

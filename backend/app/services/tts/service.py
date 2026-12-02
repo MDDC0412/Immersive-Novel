@@ -146,11 +146,45 @@ def _drop_audio_files(utterance: Utterance, keep: Path | None = None) -> None:
             candidate.unlink(missing_ok=True)
 
 
+async def ensure_edge_audio(session: AsyncSession, utterance: Utterance) -> Path:
+    """强制用内置 Edge 音色合成这一句 —— 云端 TTS 的**免费降级**路径。
+
+    不走 `voice_profiles`、不计费：用户明确选择「降级」时，不该再碰供应商。
+    """
+    signature = voices.edge_fallback_signature()
+    cached = cached_audio_path(utterance, signature)
+    if cached is not None:
+        return cached
+    if not edge.available():
+        raise AppError(
+            ErrorCode.CAPABILITY_MISSING,
+            "服务端没有可用的 Edge 音色，请改用浏览器朗读。",
+            detail="安装 edge-tts 后可免费合成",
+            retryable=False,
+        )
+    _drop_audio(utterance)
+    audio, duration = await edge.synthesize(utterance.text, edge.DEFAULT_VOICE)
+    target_dir = _chapter_audio_dir(utterance)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / f"{_audio_stem(utterance, signature)}.mp3"
+    target.write_bytes(audio)
+    _drop_audio_files(utterance, keep=target)
+    utterance.audio_path = paths.rel_to_data(target)
+    utterance.audio_format = "mp3"
+    utterance.audio_bytes = len(audio)
+    utterance.duration_ms = duration or voices.edge_estimate(len(utterance.text))
+    utterance.voice = edge.DEFAULT_VOICE
+    utterance.status = "ready"
+    await session.commit()
+    return target
+
+
 async def ensure_audio(
     session: AsyncSession,
     utterance: Utterance,
     *,
     profile: VoiceProfile | None = None,
+    engine: str = "auto",
 ) -> Path:
     """拿到这句在**当前音色**下的音频；没有就合成并缓存。失败抛 PROVIDER_UNAVAILABLE。
 
@@ -158,6 +192,8 @@ async def ensure_audio(
     之前只判断文件在不在，导致「旁白换成云端克隆音色，播放还是 Edge 男声」——
     音频缓存必须跟着音色作废，否则用户怎么切都听不到新声音。
     """
+    if engine == "edge":
+        return await ensure_edge_audio(session, utterance)
     if profile is None:
         profile = await voices.resolve_for_utterance(session, utterance)
     if voices.is_browser(profile):

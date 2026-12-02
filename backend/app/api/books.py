@@ -24,6 +24,7 @@ from app.schemas.books import (
     RebuildIn,
     RebuildOut,
     SegmentOut,
+    TtsPolicyIn,
 )
 from app.services import covers, deletion, library
 
@@ -53,6 +54,7 @@ def _to_book_out(book: Book) -> BookOut:
         status=book.status,
         warnings=warnings,
         cover_url=_cover_url(book),
+        tts_policy=book.tts_policy,
         created_at=book.created_at,
     )
 
@@ -87,6 +89,24 @@ async def list_books(session: AsyncSession = Depends(get_session)) -> list[BookO
 @router.get("/{book_id}", response_model=BookOut)
 async def get_book(book_id: int, session: AsyncSession = Depends(get_session)) -> BookOut:
     return _to_book_out(await library.get_book(session, book_id))
+
+
+@router.patch("/{book_id}/tts-policy", response_model=BookOut)
+async def set_tts_policy(
+    book_id: int,
+    payload: TtsPolicyIn,
+    session: AsyncSession = Depends(get_session),
+) -> BookOut:
+    """设置本书的朗读策略。
+
+    读到「本章还有句子没预生成音频」时按它处理：每次询问 / 浏览器 / Edge / 云端。
+    `inherit` 表示清除覆盖、跟随全局设置（`app_settings.tts_playback_policy`）。
+    """
+    book = await library.get_book(session, book_id)
+    book.tts_policy = None if payload.policy == "inherit" else payload.policy
+    await session.commit()
+    await session.refresh(book)
+    return _to_book_out(book)
 
 
 # --------------------------------------------------------------------------- #

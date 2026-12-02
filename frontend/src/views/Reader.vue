@@ -13,8 +13,16 @@ import {
   View,
 } from "@element-plus/icons-vue";
 
-import { booksApi, type Book, type ChapterDetail, type ChapterSummary } from "@/api/books";
+import {
+  booksApi,
+  type Book,
+  type ChapterDetail,
+  type ChapterSummary,
+  type SpeechEngine,
+  type TtsPolicy,
+} from "@/api/books";
 import type { Citation } from "@/api/chat";
+import { settingsApi } from "@/api/settings";
 import { imagesApi, type ImageProvider, type ImageStatus, type SceneOut } from "@/api/images";
 import { voicesApi } from "@/api/voices";
 import ChapterNav from "@/components/ChapterNav.vue";
@@ -111,7 +119,7 @@ let leaving = false;
 
 async function loadChapter(
   idx: number,
-  options: { reset?: boolean; save?: boolean } = {},
+  options: { reset?: boolean; save?: boolean; engine?: SpeechEngine } = {},
 ): Promise<boolean> {
   if (leaving) return false;
   const token = chapterLatest.begin();
@@ -445,7 +453,7 @@ function onKey(event: KeyboardEvent) {
 
   if (event.code === "Space") {
     event.preventDefault();
-    player.toggle();
+    onPlayClick();
     return;
   }
   // 翻章快捷键：翻长书不必滑到底，也不必回到顶栏
@@ -485,7 +493,8 @@ watch(
     if (!autoNext.value || !canNext.value || !current.value) return;
     // 被手动跳转顶掉时不做后续播放，否则会把刚播完的旧章重新开起来
     const landed = await loadChapter(current.value.idx + 1, { reset: true });
-    if (landed) player.play();
+    // 自动连播也要过一遍策略闸门，否则会绕过确认继续烧云端额度
+    if (landed && (await ensurePlaybackAllowed())) player.play();
   },
 );
 
@@ -494,13 +503,98 @@ function toggleAutoNext() {
   localStorage.setItem(AUTO_NEXT_KEY, autoNext.value ? "1" : "0");
 }
 
+// --------------------------------------------------------------------------- //
+// 朗读策略：本章还有句子没预生成时，先问一句再决定「降级」还是「继续云端」
+// --------------------------------------------------------------------------- //
+/** 本书的朗读策略：书级覆盖优先，否则跟随全局设置。 */
+const ttsPolicy = ref<TtsPolicy>("ask");
+const policyOpen = ref(false);
+const policyChoice = ref<"browser" | "edge" | "cloud">("browser");
+const policyPending = ref({ count: 0, chars: 0 });
+const policyRemember = ref(true);
+let resolvePolicy: ((value: "browser" | "edge" | "cloud" | null) => void) | null = null;
+
+async function loadTtsPolicy() {
+  try {
+    const settings = await settingsApi.get();
+    const override = book.value?.tts_policy as TtsPolicy | null | undefined;
+    ttsPolicy.value = override ?? settings.tts_playback_policy;
+  } catch {
+    ttsPolicy.value = "ask";
+  }
+}
+
+// 书加载完（含换书）再解析策略：书级覆盖优先于全局默认
+watch(book, () => void loadTtsPolicy(), { immediate: true });
+
+function askPlaybackPolicy(pending: { count: number; chars: number }) {
+  policyPending.value = pending;
+  // 默认落在唯一不花钱的选项上：回车/误点都不会造成消费
+  policyChoice.value = "browser";
+  policyRemember.value = true;
+  policyOpen.value = true;
+  return new Promise<"browser" | "edge" | "cloud" | null>((resolve) => {
+    resolvePolicy = resolve;
+  });
+}
+
+function settlePolicy(value: "browser" | "edge" | "cloud" | null) {
+  policyOpen.value = false;
+  const done = resolvePolicy;
+  resolvePolicy = null;
+  done?.(value);
+}
+
+async function confirmPolicy() {
+  const choice = policyChoice.value;
+  if (policyRemember.value) {
+    try {
+      await booksApi.setTtsPolicy(props.bookId, choice);
+      ttsPolicy.value = choice;
+    } catch {
+      // 存不上就这次生效，不打断播放
+    }
+  }
+  settlePolicy(choice);
+}
+
+/**
+ * 播放前的闸门：本章有未预生成的句子时，按策略决定降级还是继续云端。
+ * 返回 false 表示用户取消。
+ */
+async function ensurePlaybackAllowed(): Promise<boolean> {
+  const speech = player.speech;
+  if (!speech || speech.pending_count <= 0) return true;
+  // 已经在免费档位上，不必再问
+  if (player.engine === "browser" || player.engine === "edge") return true;
+
+  let policy = ttsPolicy.value;
+  if (policy === "ask" || policy === "inherit") {
+    const choice = await askPlaybackPolicy({
+      count: speech.pending_count,
+      chars: speech.pending_chars,
+    });
+    if (!choice) return false;
+    policy = choice;
+  }
+  if (policy === "cloud") return true;
+  // 降级：按所选引擎重新载入本章句子表（browser 走本机，edge 走免费服务端）
+  return await loadChapter(player.chapterIdx, { save: false, engine: policy });
+}
+
 /** 句子表还没建好时按钮不该变成「禁止」光标；点了也给一句人话。 */
 function onPlayClick() {
   if (player.total === 0) {
     ElMessage.info(player.loading ? "句子表正在准备，稍等一下" : "这一章还没有可朗读的句子");
     return;
   }
-  player.toggle();
+  if (player.playing) {
+    player.pause();
+    return;
+  }
+  void (async () => {
+    if (await ensurePlaybackAllowed()) player.play();
+  })();
 }
 
 onMounted(async () => {
@@ -762,5 +856,33 @@ onBeforeUnmount(() => {
         @refresh="() => current && loadScenes(current.idx)"
       />
     </el-drawer>
+
+    <!-- 本章还有句子没预生成：先问一句，别悄悄花掉云端额度 -->
+    <el-dialog
+      v-model="policyOpen"
+      title="本章还没有预生成朗读音频"
+      width="460px"
+      :close-on-click-modal="false"
+      @closed="settlePolicy(null)"
+    >
+      <p class="policy-hint">
+        本章还有 <b>{{ policyPending.count }}</b> 句（约 {{ policyPending.chars }} 字）没有合成音频。
+        继续用云端 TTS 会按字符消耗额度；也可以切到免费方案，之后随时能在设置里改回来。
+      </p>
+      <el-radio-group v-model="policyChoice" class="policy-choices">
+        <el-radio value="browser">浏览器朗读 · 本机合成，免费，音质一般</el-radio>
+        <el-radio value="edge">Edge 朗读 · 服务端合成，免费</el-radio>
+        <el-radio value="cloud">
+          继续云端 TTS · 计费（本次约 {{ policyPending.chars }} 字符）
+        </el-radio>
+      </el-radio-group>
+      <el-checkbox v-model="policyRemember" class="policy-remember">
+        本书都按这个选择，不再询问（可在设置里恢复）
+      </el-checkbox>
+      <template #footer>
+        <button class="ghost" @click="settlePolicy(null)">取消</button>
+        <button class="primary" @click="confirmPolicy">开始播放</button>
+      </template>
+    </el-dialog>
   </div>
 </template>

@@ -548,6 +548,18 @@ utterances(
 
 克隆失败不影响已有音色：`clone_status=failed` + 原因，UI 显示重试。
 
+**音色设计（提示词，2026-12-02 加）**：
+
+| 供应商 | 流程 | 返回 |
+|---|---|---|
+| 千问 | `POST {base}/services/audio/tts/customization`，`model=voice-enrollment`、`action=create_voice`、`voice_prompt`、`preview_text`、`target_model`、`prefix` | `output.voice_id` + `preview_audio.data`（Base64 wav）；创建免费，预览可能计费 |
+| MiniMax | `POST {base}/voice_design`，`prompt` + `preview_text` | `voice_id` + `trial_audio`（hex）；预览按字符计费 |
+
+- 千问要求 `qwen-audio-3.1-*` 或 `cosyvoice-v3.x`，3.0 系列不支持；模型只校验格式，不做硬编码。
+- 设计结果写 `voice_profiles.voice_id / design_prompt / design_status / preview_path`；
+  预览按 `voice_design_preview` 记 TTS 用量。
+- 千问试听文本 15–200 字，声音描述 ≤500 字；MiniMax 试听 ≤500 字。
+
 ### 3.4 存储与供应商
 
 > **模型能力上限的来源顺序**（2026-12-01 确认）：
@@ -719,6 +731,7 @@ BM25 这一路很关键：倒排表本就是全库共享的（一个 token 的 p
 | PATCH/DELETE | `/api/voices/{id}` | 改名、改参数、绑定角色、删除 |
 | POST | `/api/voices/{id}/clone` | 上传参考音频并克隆（千问 / MiniMax）；异步时返回 `deploying` |
 | GET | `/api/voices/{id}/clone` | 查询克隆状态（千问审核轮询） |
+| POST | `/api/voices/{id}/design` | 提示词设计音色（千问 / MiniMax），返回 voice_id + 预览音频 |
 | POST | `/api/voices/{id}/preview` | 试听（**会计费**，返回本次金额与预算余量） |
 | PATCH | `/api/characters/{id}` | 角色卡上绑定 `voice_profile_id`（沿用 M4 接口） |
 | PATCH | `/api/utterances/{id}` | 手动纠正某句的说话人 / 音色 |

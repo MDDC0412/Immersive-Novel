@@ -154,9 +154,15 @@
   - 克隆出来的音色必须记录 `target_model`（千问要求复刻与合成用同一个模型，否则合成失败）。
   - **上传入口**：已保存的云端音色，在「编辑音色」弹窗里直接上传参考音频；也保留卡片上的
     「克隆」按钮。新建音色要先保存拿到 profile id，再上传。
-- **音色设计（提示词捏音色）不在 M5 范围**：千问 `voice_design` / MiniMax `voice_design`
-  都能用自然语言生成音色，但千问要求 `qwen-audio-3.1-*` 或 `cosyvoice-v3.x`，当前接入的
-  `qwen-audio-3.0-tts-flash` 明确不支持；要做需先确认供应商与目标模型，再单独加适配器/接口/UI。
+- **音色设计（提示词捏音色，2026-12-02 加）**：
+  - 千问：`POST {base}/services/audio/tts/customization`，`model=voice-enrollment`、
+    `action=create_voice`，传 `voice_prompt`（≤500 字）、`preview_text`（15–200 字）、
+    `target_model`、`prefix`；返回 `voice_id` + Base64 预览音频。
+  - MiniMax：`POST {base}/voice_design`，传 `prompt` + `preview_text`；返回 `voice_id` +
+    hex 试听音频。
+  - 创建音色本身免费；预览合成可能计费，按 `voice_design_preview` 记一笔 TTS 用量。
+  - **模型前提**：千问必须用 `qwen-audio-3.1-*` 或 `cosyvoice-v3.x`，3.0 系列不支持；
+    应用不预置模型，用户换模型后即可用。
 - 降级阶梯：付费 TTS → 本地大模型 → 本地轻量（Qwen3-TTS 0.6B GGUF，CPU 可跑）→ **Edge-TTS（内置默认）** → 浏览器 speechSynthesis。
 
 ### 3.9 插图

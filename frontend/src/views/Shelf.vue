@@ -14,6 +14,7 @@ import {
 
 import { booksApi, type Book } from "@/api/books";
 import ChatPanel from "@/components/ChatPanel.vue";
+import CoverDialog from "@/components/CoverDialog.vue";
 import IndexPanel from "@/components/IndexPanel.vue";
 import ThemeToggle from "@/components/ThemeToggle.vue";
 import { useCapabilityStore } from "@/stores/capability";
@@ -40,6 +41,21 @@ function openIndex(book: Book) {
   closeMenu();
   indexBook.value = book;
   indexOpen.value = true;
+}
+
+/** 封面弹窗：上传本地图片，或用图像模型生成。 */
+const coverBook = ref<Book | null>(null);
+const coverOpen = ref(false);
+
+function openCover(book: Book) {
+  closeMenu();
+  coverBook.value = book;
+  coverOpen.value = true;
+}
+
+function onCoverSaved(updated: Book) {
+  books.value = books.value.map((item) => (item.id === updated.id ? updated : item));
+  coverBook.value = updated;
 }
 
 /** 书架上的对话是「全局模式」：跨书问答，不绑某本书。 */
@@ -299,28 +315,41 @@ onBeforeUnmount(() => {
         @keydown.enter="openBook(book)"
         @contextmenu.prevent="isDeleting(book) ? null : openMenu(book, $event)"
       >
-        <div class="card-top">
-          <span class="fmt">{{ book.source_format }}</span>
-          <!-- 平时不显示，悬停或键盘聚焦时才出现；误删风险降到最低 -->
-          <button
-            v-if="!isDeleting(book)"
-            class="more"
-            type="button"
-            title="更多操作（也可以直接右键）"
-            aria-label="更多操作"
-            @click.stop="openMenu(book, $event)"
-            @keydown.enter.stop.prevent="openMenu(book, $event)"
-          >
-            <el-icon><MoreFilled /></el-icon>
-          </button>
-        </div>
-        <h2>{{ book.title }}</h2>
-        <div class="meta">
-          <span>{{ book.chapter_count }} 章</span>
-          <span>{{ book.total_chars.toLocaleString() }} 字</span>
-        </div>
-        <div v-if="book.warnings?.length && !isDeleting(book)" class="warn">
-          {{ book.warnings[0] }}
+        <div class="card-body">
+          <div class="card-cover" :class="{ empty: !book.cover_url }">
+            <img
+              v-if="book.cover_url"
+              :src="book.cover_url"
+              :alt="`${book.title} 封面`"
+              loading="lazy"
+            />
+            <span v-else>{{ book.title.slice(0, 1) }}</span>
+          </div>
+          <div class="card-info">
+            <div class="card-top">
+              <span class="fmt">{{ book.source_format }}</span>
+              <!-- 平时不显示，悬停或键盘聚焦时才出现；误删风险降到最低 -->
+              <button
+                v-if="!isDeleting(book)"
+                class="more"
+                type="button"
+                title="更多操作（也可以直接右键）"
+                aria-label="更多操作"
+                @click.stop="openMenu(book, $event)"
+                @keydown.enter.stop.prevent="openMenu(book, $event)"
+              >
+                <el-icon><MoreFilled /></el-icon>
+              </button>
+            </div>
+            <h2>{{ book.title }}</h2>
+            <div class="meta">
+              <span>{{ book.chapter_count }} 章</span>
+              <span>{{ book.total_chars.toLocaleString() }} 字</span>
+            </div>
+            <div v-if="book.warnings?.length && !isDeleting(book)" class="warn">
+              {{ book.warnings[0] }}
+            </div>
+          </div>
         </div>
 
         <div v-if="isDeleting(book)" class="del-box" @click.stop>
@@ -347,6 +376,7 @@ onBeforeUnmount(() => {
         @keydown.esc="closeMenu"
       >
         <button type="button" @click="openBook(menu!.book)">打开</button>
+        <button type="button" @click="openCover(menu!.book)">封面…</button>
         <button type="button" @click="openIndex(menu!.book)">索引 / 入库…</button>
         <button type="button" class="danger" @click="remove(menu!.book)">删除…</button>
       </div>
@@ -357,6 +387,14 @@ onBeforeUnmount(() => {
       :book="indexBook"
       :open="indexOpen"
       @close="indexOpen = false"
+    />
+
+    <CoverDialog
+      v-if="coverBook"
+      :book="coverBook"
+      :open="coverOpen"
+      @close="coverOpen = false"
+      @saved="onCoverSaved"
     />
 
     <ChatPanel :book-id="null" :open="chatOpen" @close="chatOpen = false" @cite="onCite" />

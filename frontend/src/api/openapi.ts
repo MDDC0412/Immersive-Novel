@@ -46,6 +46,73 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{book_id}/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Cover
+         * @description 上传本地图片当封面；直接替换旧封面。
+         */
+        post: operations["upload_cover_api_books__book_id__cover_post"];
+        /**
+         * Delete Cover
+         * @description 删掉封面，卡片回到文字占位。
+         */
+        delete: operations["delete_cover_api_books__book_id__cover_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{book_id}/cover/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generate Cover
+         * @description 用当前默认图像模型生成封面。
+         *
+         *     同步返回：单张图通常几秒到几十秒，本地模型首次冷启可能 1–3 分钟。
+         *     会走预算闸门并记一次 `image` 用量。
+         */
+        post: operations["generate_cover_api_books__book_id__cover_generate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{book_id}/cover/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Cover File
+         * @description 取封面图；URL 里带版本号，换封面后地址自动变。
+         */
+        get: operations["cover_file_api_books__book_id__cover_file_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/books/{book_id}/chapters": {
         parameters: {
             query?: never;
@@ -199,7 +266,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Delete Audio */
+        /**
+         * Delete Audio
+         * @description 按句子 id 删，或传 chapter_id 整章删（产出物里按章清理更顺手）。
+         */
         post: operations["delete_audio_api_assets_audio_delete_post"];
         delete?: never;
         options?: never;
@@ -1566,6 +1636,14 @@ export interface components {
              */
             file: string;
         };
+        /** Body_upload_cover_api_books__book_id__cover_post */
+        Body_upload_cover_api_books__book_id__cover_post: {
+            /**
+             * File
+             * @description PNG / JPG / WebP，≤ 8 MB
+             */
+            file: string;
+        };
         /** Body_upload_reference_api_characters__entity_id__reference_post */
         Body_upload_reference_api_characters__entity_id__reference_post: {
             /** File */
@@ -1629,6 +1707,8 @@ export interface components {
             status: string;
             /** Warnings */
             warnings?: string[];
+            /** Cover Url */
+            cover_url?: string | null;
             /** Created At */
             created_at: string;
         };
@@ -2250,6 +2330,17 @@ export interface components {
              */
             tts_whole_book: boolean;
         };
+        /**
+         * CoverGenerateIn
+         * @description 生成封面：描述可选，不填就用书名/作者兜底。
+         */
+        CoverGenerateIn: {
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+        };
         /** DeleteAssetsOut */
         DeleteAssetsOut: {
             /**
@@ -2262,6 +2353,16 @@ export interface components {
              * @default 0
              */
             freed_bytes: number;
+        };
+        /**
+         * DeleteAudioIn
+         * @description 删音频：按句子 id，或整章一次删（产出物按章管理时用后者）。
+         */
+        DeleteAudioIn: {
+            /** Ids */
+            ids?: number[];
+            /** Chapter Id */
+            chapter_id?: number | null;
         };
         /** DeleteIdsIn */
         DeleteIdsIn: {
@@ -4071,6 +4172,138 @@ export interface operations {
             };
         };
     };
+    upload_cover_api_books__book_id__cover_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                book_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_cover_api_books__book_id__cover_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_cover_api_books__book_id__cover_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                book_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generate_cover_api_books__book_id__cover_generate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                book_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CoverGenerateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cover_file_api_books__book_id__cover_file_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                book_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_chapters_api_books__book_id__chapters_get: {
         parameters: {
             query?: never;
@@ -4402,7 +4635,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DeleteIdsIn"];
+                "application/json": components["schemas"]["DeleteAudioIn"];
             };
         };
         responses: {

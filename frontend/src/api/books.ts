@@ -20,6 +20,7 @@ export type Progress = components["schemas"]["ProgressOut"];
 export type ProgressIn = components["schemas"]["ProgressIn"];
 export type BookDelete = components["schemas"]["BookDeleteOut"];
 export type JobCleanup = components["schemas"]["JobCleanupOut"];
+export type CoverGenerateIn = components["schemas"]["CoverGenerateIn"];
 
 export const booksApi = {
   list: () => getJson<Book[]>("/api/books"),
@@ -40,6 +41,17 @@ export const booksApi = {
   /** 每章「当前音色已合成句数 / 总句数」，目录用它加粗已预生成的章节。 */
   speechStats: (id: number) =>
     getJson<ChapterSpeechStats[]>(`/api/books/${id}/speech/stats`),
+
+  // ---- 封面 ----
+  uploadCover: (id: number, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return postForm<Book>(`/api/books/${id}/cover`, form);
+  },
+  /** 同步生成，可能等几十秒（本地模型首次冷启更久）；会走预算并记账。 */
+  generateCover: (id: number, body: CoverGenerateIn) =>
+    postJson<Book>(`/api/books/${id}/cover/generate`, body),
+  deleteCover: (id: number) => del<Book>(`/api/books/${id}/cover`),
 
   // ---- 阅读进度 ----
   progress: (id: number) => getJson<Progress>(`/api/books/${id}/progress`),

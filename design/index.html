@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>沉浸式小说 · 设计文档</title>
+<link rel="icon" type="image/svg+xml" href="../frontend/public/favicon.svg" />
+<style>
+  :root {
+    --paper: #f2ece1;
+    --ink: #2a2a28;
+    --ink-soft: #5c574f;
+    --indigo: #31485a;
+    --vermilion: #a8412a;
+    --line: #d8cfc0;
+    --serif: "Noto Serif SC", "Songti SC", "SimSun", Georgia, serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 56px 24px 96px;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--serif);
+    line-height: 1.75;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 880px; margin: 0 auto; }
+  header { border-bottom: 2px solid var(--ink); padding-bottom: 20px; margin-bottom: 40px; }
+  .seal {
+    display: inline-block; width: 38px; height: 38px; border-radius: 9px;
+    background: var(--indigo); color: var(--paper); font-size: 19px;
+    line-height: 38px; text-align: center; letter-spacing: 0; margin-right: 12px;
+    vertical-align: -8px;
+  }
+  h1 { font-size: 30px; margin: 0 0 6px; letter-spacing: .04em; }
+  .sub { color: var(--ink-soft); font-size: 14px; letter-spacing: .12em; }
+  h2 {
+    font-size: 15px; letter-spacing: .18em; color: var(--vermilion);
+    margin: 44px 0 16px; font-weight: 400;
+  }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(258px, 1fr)); gap: 14px; }
+  a.card {
+    display: block; padding: 18px 20px; text-decoration: none; color: inherit;
+    background: #fbf8f3; border: 1px solid var(--line); border-radius: 10px;
+    transition: transform .16s ease, box-shadow .16s ease, border-color .16s ease;
+  }
+  a.card:hover {
+    transform: translateY(-2px); border-color: var(--indigo);
+    box-shadow: 0 6px 18px rgba(49,72,90,.10);
+  }
+  .card b { display: block; font-size: 17px; letter-spacing: .03em; margin-bottom: 6px; }
+  .card span { color: var(--ink-soft); font-size: 13.5px; line-height: 1.65; }
+  .card .tag {
+    display: inline-block; margin-top: 10px; font-size: 11.5px; letter-spacing: .1em;
+    color: var(--indigo); border: 1px solid var(--line); border-radius: 999px;
+    padding: 1px 9px;
+  }
+  ul.facts { padding-left: 20px; margin: 8px 0 0; }
+  ul.facts li { margin: 6px 0; }
+  code {
+    font-family: ui-monospace, Consolas, "Cascadia Mono", monospace;
+    font-size: .88em; background: #e9e1d3; padding: 1px 6px; border-radius: 4px;
+  }
+  footer {
+    margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line);
+    color: var(--ink-soft); font-size: 12.5px; letter-spacing: .06em;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1><span class="seal">书</span>沉浸式小说 · 设计文档</h1>
+    <p class="sub">READ · LISTEN · ASK · SEE</p>
+  </header>
+
+  <h2>文档</h2>
+  <div class="grid">
+    <a class="card" href="architecture.md">
+      <b>架构设计</b>
+      <span>分层、运行时约束、检索与存储、前端结构、降级矩阵、启动顺序。</span>
+      <span class="tag">architecture</span>
+    </a>
+    <a class="card" href="features.md">
+      <b>功能设计</b>
+      <span>每个功能解决什么、怎么做的、取舍在哪里，含代码位置。</span>
+      <span class="tag">features</span>
+    </a>
+    <a class="card" href="flows.md">
+      <b>关键流程</b>
+      <span>入库、索引、问答、朗读、插图、删书、供应商体检、梗概导入的时序图。</span>
+      <span class="tag">flows</span>
+    </a>
+    <a class="card" href="data-model.md">
+      <b>数据模型</b>
+      <span>表清单、实体关系、关键字段含义与存储约定。</span>
+      <span class="tag">data model</span>
+    </a>
+    <a class="card" href="decisions.md">
+      <b>决策记录</b>
+      <span>为什么不用向量库、为什么自写 BM25、为什么单进程……以及何时该推翻。</span>
+      <span class="tag">decisions</span>
+    </a>
+    <a class="card" href="README.md">
+      <b>索引与一分钟版本</b>
+      <span>上面五份文档的入口，外加一段最简说明。</span>
+      <span class="tag">index</span>
+    </a>
+  </div>
+
+  <h2>一分钟版本</h2>
+  <ul class="facts">
+    <li><b>一个进程</b>：FastAPI + SQLite（WAL），前端是 Vue 3 SPA；<b>禁止</b>多 worker。</li>
+    <li><b>五类模型能力全部可选</b>：LLM / Embedding / Rerank / TTS / 图像，缺哪类降级哪类。</li>
+    <li><b>检索</b>：向量（NumPy 精确）+ BM25（jieba / bigram）+ 章节摘要，三路 RRF 融合，可选重排。</li>
+    <li><b>问答</b>：SSE 流式 + 执行轨迹 + 可跳转引用；陪读模式按阅读进度做剧透过滤。</li>
+    <li><b>长任务</b>：SQLite 任务队列，条件更新抢占，可见 / 可取消 / 可重试 / 受预算闸门约束。</li>
+  </ul>
+
+  <h2>目录</h2>
+  <ul class="facts">
+    <li><code>backend/app/api</code> 路由 · <code>services</code> 业务 · <code>providers</code> 出站 HTTP</li>
+    <li><code>backend/app/workers</code> 任务队列与进程池 · <code>db</code> 模型与迁移 · <code>core</code> 横切</li>
+    <li><code>frontend/src</code> views / components / stores / composables / api / styles</li>
+    <li><code>design</code> 本文档（<code>mockups/</code> 为早期视觉稿，不入仓库）· <code>docs</code> 需求与验收</li>
+  </ul>
+
+  <footer>用浏览器直接打开本页即可离线阅读；Markdown 文档在 VS Code / GitHub 里带图表渲染。</footer>
+</div>
+</body>
+</html>

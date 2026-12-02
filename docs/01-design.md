@@ -424,10 +424,18 @@ started → step* → retrieval → delta* → citations → done
 
 | 参数 | 作用 |
 |---|---|
-| `book_id` | 这本书有多少块、多少章（决定向量化与摘要的量） |
+| `book_id` | 这本书的**全文字数 / 章数**（向量化按 `total_chars / 400` 估块，不看已入库多少） |
 | `questions` | 问答与重排按次数累加 |
-| `with_summary` / `whole_book` | 摘要按「前 10 章」还是「整本」算 |
+| `with_embedding` | 是否建向量索引；关掉就不出向量化那一行 |
+| `with_summary` / `summary_whole_book` | 摘要按「前 10 章」还是「整本」算 |
 | `with_rerank` | 关掉就少掉重排那一行 |
+| `with_images` / `images_whole_book` / `images_per_chapter` | 生图张数与范围，与摘要范围各自独立 |
+| `with_upscale` | 超分只在该 provider 声明支持时计入 |
+| `with_tts` / `tts_whole_book` | 朗读按「正文字符数 × 元 / 百万字符」；范围可选前 10 章或全书 |
+
+**2026-12-01 修正**：旧版用 `chunks` 表已有块数算向量化，书刚上架时整项为 0，用户看到的
+就是「还没入库所以无法预估」。现在按 `books.total_chars / 400` 估全书块数，`indexed_chunks`
+只写进备注。UI 按「上架入库 / 问答 / 插图」三组展示，每组标出走哪个模型。
 
 **单价来自「模型供应商」里填的 `pricing`（元 / 百万 tokens），不预置任何价格。**
 没填就按 0 计，并在 `unknown` 里逐条写明——**宁可显示「未配置单价」，也不假装免费**。
@@ -472,23 +480,73 @@ image_assets(                                     -- 同一场景的多张候选
 ### 3.3 朗读
 
 ```sql
-voice_profiles(
-  id, book_id, slot,                               -- 0=旁白, 1..6=角色
-  role, display_name, entity_id,
-  provider_id, voice_id,                           -- 从音色库挑选
-  clone_audio_path, clone_ref_text,                -- 克隆
-  preview_path, UNIQUE(book_id, slot)
+voice_profiles(                                    -- 音色档案：不限数量，名字用户自定义
+  id, book_id,
+  name,                                            -- 「旁白」「男主」……用户随便叫
+  role,                                            -- narrator|character|extra（只影响默认分配顺序）
+  entity_id,                                       -- 绑定角色卡（绑定关系只存这一份，角色卡界面读写它）
+  provider_id, voice_id,                           -- 音色来源；provider_id 为空 = Edge 内置
+  target_model,                                    -- 克隆音色的目标模型（千问要求与合成模型一致）
+  speed, pitch, volume,
+  clone_audio_path, clone_ref_text,                -- 克隆样本（相对 data/）
+  clone_status,                                    -- ''|deploying|ok|failed（千问是异步审核）
+  clone_voice_id,                                  -- 克隆返回的 voice_id
+  preview_path, is_default, sort, created_at
 )
 
 utterances(
   id, book_id, chapter_id, seg_id, idx,
   text, kind,                                      -- narration|dialogue|inner
-  speaker_id,                                      -- entities.id, 可空
-  voice_slot, provider_id, voice_id,
-  audio_path, duration_ms, status, error,
+  speaker_id,                                      -- entities.id，可空
+  voice_profile_id,                                -- 用哪个音色档案；空 = 按 default 解析
+  voice,                                           -- 兼容字段：Edge 音色名 / 供应商 voice_id
+  audio_path, audio_format, audio_bytes, duration_ms, status, error,
   created_at
 )
 ```
+
+> 多音色不需要改播放器：本来就是「一句一音频」，播放器逐句播 `audio_url`；
+> M5 只是把「选哪条音色、用哪个供应商合成」前移到了 `voice_profiles`。
+
+### 3.3.1 TTS 适配器与克隆（M5 落地）
+
+`providers/tts.py` 按 `protocol` 分派，全部走 `providers/base.py` 的统一出口：
+
+| protocol | 合成端点 | 响应 | 关键约束 |
+|---|---|---|---|
+| `openai` | `POST {base}/audio/speech` | 音频二进制 | 直接落盘 |
+| `dashscope` | `POST {base}/services/aigc/multimodal-generation/generation` | `output.audio.url`（24h） | **单次 ≤600 字**；按标点切分后拼接；时长按字数估并标 estimated |
+| `minimax` | `POST {base}/v1/t2a_v2` | `data.audio`（**hex**）或 `output_format=url` | 时长取 `extra_info.audio_length`（ms）；部分账号要 `GroupId` |
+| `custom` | 用户配置的 URL | `binary / base64 / hex / url` 四选一 | 只允许白名单占位符，不执行表达式 |
+
+**自定义 HTTP 配置**（存 `providers.extra_json["adapter"]`，UI 可视化编辑）：
+
+```jsonc
+{
+  "method": "POST",
+  "url": "https://api.example.com/v1/tts",
+  "headers": { "Authorization": "Bearer {api_key}" },
+  "body": { "model": "{model}", "text": "{text}", "voice": "{voice}", "speed": "{speed}" },
+  "response": { "audio": "data.audio", "encoding": "hex",
+                "duration_ms": "extra_info.audio_length", "chars": "usage_characters" },
+  "limits": { "max_chars_per_request": 2000, "timeout_s": 120 }
+}
+```
+
+- 占位符白名单：`{api_key}{model}{voice}{text}{speed}{pitch}{volume}`。
+- 应用**不调用 LLM 生成配置**：设置页给一段可复制提示词（含 schema 与示例），
+  用户拿去任意 AI 生成，粘回表单 → schema 校验 → 「试听一句」验证。
+- 手动插件：`data/tts_plugins/*.py`，启动时加载，签名固定
+  `async def synthesize(spec, text, voice, **params) -> TtsResult`；UI 标注「等同执行任意代码」。
+
+**克隆**：
+
+| 供应商 | 流程 | 状态 |
+|---|---|---|
+| 千问 | `POST {base}/services/audio/tts/customization`，`model=voice-enrollment`、`action=create_voice`、`audio=data:audio/wav;base64,...`；返回 `output.voice_id` | 异步审核：`DEPLOYING → OK / UNDEPLOYED`，后台任务轮询 `query_voice` |
+| MiniMax | `POST /v1/files/upload`（multipart，`purpose=voice_clone`）→ `file_id`；`POST /v1/voice_clone`（`file_id` + 自定义 `voice_id`） | 一般同步返回；可带 `clone_prompt` 提升相似度 |
+
+克隆失败不影响已有音色：`clone_status=failed` + 原因，UI 显示重试。
 
 ### 3.4 存储与供应商
 
@@ -512,19 +570,31 @@ providers(
   id, kind,                                        -- llm|embed|rerank|tts|image
   name, protocol, base_url,
   api_key_enc, model,
-  extra_json,                                      -- 音色表、默认参数
+  extra_json,                                      -- 自定义 HTTP 适配器配置、音色表、默认参数
   pricing_json,                                    -- 计价
   capabilities_json,                               -- text_to_image|image_edit|reference_lock|clone
+  cost_class,                                      -- free|paid|unknown：预算「仅保留免费」按它判断
   is_default, last_check_json, created_at
 )
 
 task_jobs(
-  id, kind,                                        -- parse|chunk|embed|summary|image|tts
+  id, kind,                                        -- parse|chunk|embed|summary|book_summary|image|tts|bm25|vacuum|cleanup|book_delete
   book_id, ref_id, priority,                        -- 0 最高
   status,                                          -- queued|running|done|failed|canceled
+  paused, paused_reason,                            -- 预算超限暂停：不删任务，领取时跳过
+  progress, stage, detail,                         -- 0-100 + 当前阶段 + 人话（任务中心的进度条）
   attempts, max_attempts,
   payload_json, error, retryable,
   created_at, started_at, finished_at
+)
+
+budgets(                                           -- 日/周/月可同时存在，各自一条
+  id, name, scope,                                 -- global|book
+  book_id, period,                                 -- day|week|month（按 APP_TIMEZONE 切分）
+  amount, currency,                                -- 0 = 不花钱（相当于全拦）
+  on_exceed,                                       -- pause_paid_jobs|pause_kinds|free_only
+  paused_kinds_json,                               -- pause_kinds 时停哪几类
+  enabled, created_at
 )
 
 reading_progress(
@@ -533,18 +603,26 @@ reading_progress(
   audio_ms, updated_at
 )
 
-chats(id, book_id, title, mode, created_at)        -- mode: companion|analysis
+chats(
+  id, book_id, title, mode, mem_mode, mem_size,
+  retrieval_json,                                  -- 书灵召回强度：vector_k / bm25_k / rerank_n
+  created_at
+)                                                  -- mode: companion|analysis|global
 messages(
   id, chat_id, role, content,
   citations_json, trace_json, tokens, created_at
 )
 
 usage_events(                                     -- 事后记账，成本面板的真相源
-  id, book_id, kind,                               -- llm|embed|rerank|tts|image|upscale
-  provider_id, action,                             -- 具体动作，见需求文档 §3.10 动作清单
-  qty, unit,                                       -- tokens|chars|images|requests
-  unit_price,                                      -- 调用当时的单价快照
-  cost, currency, created_at, ref_id                -- ref_id 指回章/场景/消息
+  id, book_id,                                    -- ON DELETE SET NULL：删书不删账单历史
+  kind,                                           -- llm|embed|rerank|tts|image|upscale|clone
+  action,                                         -- chat|summary|book_summary|embed|rerank|tts|tts_preview|image|upscale|voice_clone
+  provider_id, model,                             -- 供应商与模型快照（供应商删了也要能看懂历史）
+  qty, unit,                                      -- tokens|chars|images|requests
+  unit_price,                                     -- 调用当时的单价快照（元 / 单位）
+  cost, currency,                                 -- 金额（元）
+  ref_type, ref_id,                               -- chapter|scene|utterance|message|voice
+  note, created_at
 )
 ```
 
@@ -612,12 +690,13 @@ BM25 这一路很关键：倒排表本就是全库共享的（一个 token 的 p
 | POST | `/api/books` | 上传（multipart），返回 book + job_id |
 | GET | `/api/books` | 书架列表（含状态、进度、插图数） |
 | GET | `/api/books/{id}` | 详情 |
-| DELETE | `/api/books/{id}` | 删书（级联清理文件与向量） |
+| DELETE | `/api/books/{id}` | 删书：返回 202 + `job_id`，后台任务级联清理，书架显示进度条 |
 | GET | `/api/books/{id}/chapters` | 章节目录 |
 | GET | `/api/books/{id}/chapters/{idx}` | 章节正文（段落数组 + 锚点） |
 | PATCH | `/api/books/{id}/chapters` | 切章修正：改名 / 合并 / 拆分 |
 | GET | `/api/books/{id}/progress` | 阅读/收听进度；`exists=false` 表示还没读过 |
 | PUT | `/api/books/{id}/progress` | 更新进度；**只进不退**（见 §8.1） |
+| POST | `/api/books/{id}/progress/mark` | 手动「读到这儿」；**允许倒退**，用于纠正「只是翻到某章」造成的虚高 |
 
 ### 索引与问答（M3）
 
@@ -634,12 +713,34 @@ BM25 这一路很关键：倒排表本就是全库共享的（一个 token 的 p
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/api/books/{id}/chapters/{idx}/speech` | 请求该章音频（返回 utterance 队列 + 就绪状态） |
-| GET | `/api/utterances/{id}/audio` | 取音频（支持 Range） |
-| GET/PUT | `/api/books/{id}/voices` | 音色槽（旁白 + 6） |
-| POST | `/api/books/{id}/voices/{slot}/clone` | 上传参考音频 |
-| POST | `/api/books/{id}/voices/{slot}/preview` | 试听 |
-| PATCH | `/api/utterances/{id}` | 手动纠正某句的说话人/音色 |
+| POST | `/api/books/{id}/chapters/{idx}/speech` | 请求该章音频（返回 utterance 队列 + 就绪状态 + 每句音色） |
+| GET | `/api/utterances/{id}/audio` | 取音频（支持 Range；mp3/wav 按 `audio_format` 回 content-type） |
+| GET/POST | `/api/books/{id}/voices` | 音色档案列表 / 新建（不限数量，名字自定义） |
+| PATCH/DELETE | `/api/voices/{id}` | 改名、改参数、绑定角色、删除 |
+| POST | `/api/voices/{id}/clone` | 上传参考音频并克隆（千问 / MiniMax）；异步时返回 `deploying` |
+| GET | `/api/voices/{id}/clone` | 查询克隆状态（千问审核轮询） |
+| POST | `/api/voices/{id}/preview` | 试听（**会计费**，返回本次金额与预算余量） |
+| PATCH | `/api/characters/{id}` | 角色卡上绑定 `voice_profile_id`（沿用 M4 接口） |
+| PATCH | `/api/utterances/{id}` | 手动纠正某句的说话人 / 音色 |
+| POST | `/api/books/{id}/speech/prefetch` | 预生成：`scope=current\|next_n\|range\|all`；**>5 章必须带 `risk_ack`** |
+| GET/PUT | `/api/tts/adapters` | 自定义 HTTP 适配器的配置（不含密钥） |
+| POST | `/api/tts/adapters/test` | 用一句测试文本验证适配器（会计费） |
+
+### 管理（M5）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/prompts` | 内置/自定义提示词列表（key、分类、版本、是否被改） |
+| PUT | `/api/prompts/{key}` | 覆盖内容（保存为新版本） |
+| POST | `/api/prompts/{key}/reset` | 恢复内置默认 |
+| POST | `/api/prompts/{key}/test` | 用样章试跑（消耗 token，明确提示；只支持章节摘要） |
+| GET | `/api/assets/overview` | 图片/音频总量、按书拆分、磁盘占用 |
+| GET | `/api/assets/images` | 图片列表（按书过滤；含大小、是否当前生效） |
+| POST | `/api/assets/images/delete` | 批量删图（数据库 + 磁盘，返回释放字节数） |
+| GET | `/api/assets/audio` | 音频列表（按书过滤；含章节、时长、大小） |
+| POST | `/api/assets/audio/delete` | 批量删音频（句子回到 pending） |
+| GET | `/api/assets/orphans` | 孤儿扫描（文件在但没引用 / 有引用但文件没了） |
+| POST | `/api/assets/orphans/delete` | 清理孤儿文件（删除前重新校验引用） |
 
 ### 图像（M4）
 
@@ -655,7 +756,7 @@ BM25 这一路很关键：倒排表本就是全库共享的（一个 token 的 p
 | DELETE | `/api/characters/{id}/reference` | 删除参考图 |
 | GET | `/api/characters/{id}/reference` | 取参考图 |
 | PATCH | `/api/scenes/{id}/cast` | 手动指定本幕出场角色（只能选库内角色）；`locked=false` 回到自动识别 |
-| GET | `/api/books/{id}/chapters/{idx}/scenes` | 场景卡列表（含当前图像能力、一致性档位、每幕出场角色） |
+| GET | `/api/books/{id}/chapters/{idx}/scenes` | 场景卡列表；另返回 `has_summary` / `scene_source`（llm/rule/none）/ `char_count`，让 UI 能说清「为什么没图」 |
 | PATCH | `/api/scenes/{id}` | 改文案 / 提示词 / 风格 / seed（不动已生成的图） |
 | POST | `/api/scenes/{id}/image` | 生成/重生成（按优先级入队，202）；body 可带 `aspect_ratio` / `upscale` |
 | GET | `/api/scenes/{id}/image/file` | 取当前生效的那张图 |
@@ -667,17 +768,22 @@ BM25 这一路很关键：倒排表本就是全库共享的（一个 token 的 p
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET/POST/PATCH/DELETE | `/api/providers` | 五类供应商 CRUD（密钥加密落库，接口只回打码值） |
+| GET/POST/PATCH/DELETE | `/api/providers` | 五类供应商 CRUD（密钥加密落库，接口只回打码值）；`cost_class`（free/paid/unknown）与 TTS `adapter`（自定义 HTTP 配置）是一等字段 |
 | POST | `/api/providers/{id}/check` | 体检（延迟、模型列表、能力探测），结果存 `last_check_json` |
 | GET | `/api/providers/{id}/models` | 模型列表 + 可识别到的能力上限，供前端下拉选择 |
 | GET | `/api/capability` | **能力总览**：五类各自的可用/降级/未配置 |
-| GET/PUT | `/api/settings` | 记忆窗口、剧透模式默认值、每章图数等 |
+| GET/PUT | `/api/settings` | 预生成默认范围、音频保留天数/当前章豁免/磁盘上限、音色风险确认 |
+| POST | `/api/settings/cleanup` | 音频清理；`dry_run=true` 只预览不删（管理页默认先预览） |
 | POST | `/api/cost/estimate` | **动态预估**：传入书的统计 + 当前开关组合，返回分项 / 合计 / 未计入项 / 预计耗时 |
-| GET | `/api/cost/usage` | 记账查询（按书 / 按动作 / 按时间区间聚合） |
-| GET/PUT | `/api/cost/budget` | 预算上限（单本 / 全库），到达即暂停队列 |
-| GET | `/api/jobs` | 任务队列（含优先级、进度分桶；可按 `book_id` / `status` 过滤） |
+| GET | `/api/usage` | 记账查询（按书 / 动作 / 时间；日周月聚合 + 预估 vs 实际） |
+| GET/POST/PATCH/DELETE | `/api/budgets` | 预算策略 CRUD（日/周/月 × 全库/单本 × 三种超限动作） |
+| GET | `/api/budgets/status` | 当前花费 / 余量 / 被暂停的任务数与种类 |
+| POST | `/api/budgets/resume` | 一键恢复被预算暂停的任务 |
+| GET | `/api/jobs` | 任务队列：`progress/stage/detail/ref_label/payload`；可按 `book_id` / `kind` / `ref_id` / `status` 过滤 |
+| GET | `/api/jobs/{id}` | 单任务详情（书架删书进度、任务中心轮询） |
 | POST | `/api/jobs/{id}/cancel` | 取消 |
 | POST | `/api/jobs/{id}/retry` | 重新排队（失败/取消后人工重试） |
+| POST | `/api/jobs/cleanup` | 批量删除终态任务：按 `ids` 或 `statuses`（done/failed/canceled）；运行中的绝不删 |
 | GET | `/api/jobs/kinds` | 当前进程注册了哪些任务类型 |
 | GET | `/api/jobs/books/{id}/summary` | 某本书的任务进度（入库进度可见） |
 
@@ -696,6 +802,21 @@ BM25 这一路很关键：倒排表本就是全库共享的（一个 token 的 p
 - 失败按指数退避重试，参数类错误（400/鉴权）不重试。
 - 进程重启后重放 `running` 状态的孤儿任务。
 - **优先级只有生图/朗读用**：`当前章=0`、`下一章=1`、`全书=2`；同优先级按入队时间。
+- **进度**：处理器用 `report(session, job, progress, stage, detail)` 上报 0–100；`claim` 归零，
+  完成时队列统一置 100。任务中心只看这三个字段，不猜。
+- **删书**：`DELETE /api/books/{id}` 返回 202 + `job_id`，任务 `kind=book_delete` 的 `book_id` 为空、
+  `ref_id` 指向书（否则会被级联删掉）；书架按 `job_id` 画进度条，完成后再刷新书架。
+
+**M5 预算闸门（2026-12-01）**
+
+- 队列新增 `paused` / `paused_reason`：预算超限时**不删除任务**，只标记；`claim()` 只领 `paused=0` 的任务。
+- 两道闸：`enqueue` 时判一次（新任务直接带 `paused`），`claim` 前再判一次（长队列跑着跑着超限也能立刻停）。
+- 判定按任务将要用到的供应商 `cost_class`（`summary→llm`、`embed→embed`、`image→image`、`tts→tts`；
+  `chunk / bm25 / vacuum / cleanup` 纯本地，永远免费）。`unknown` 按付费处理。
+- 同步请求（问答、试听、单张重画、克隆）在 service 里调 `budget.ensure_allowed()`，抛 `budget_exceeded`。
+- 周期边界按 `APP_TIMEZONE`（默认 `Asia/Shanghai`）算自然日 / ISO 周 / 自然月；花费仍存 UTC。
+- 恢复：用户点「恢复」或调高预算 → 清 `paused`；周期翻转时自动清一次（否则月初要手动点，很反人类）。
+- **暂停必须可见**：`/api/budgets/status` 返回暂停任务数，前端顶栏常驻横幅。
 
 **M3 落地（2026-12-01，`workers/queue.py`）**
 
@@ -784,6 +905,17 @@ BM25 这一路很关键：倒排表本就是全库共享的（一个 token 的 p
 理由：切章、朗读跳句、浏览器后退都会触发写入，一旦允许回退，一次误触就能把「已读到第 30 章」改回第 3 章，
 陪读模式的剧透防线跟着失效。重读不倒退，只是不再往后记账。
 
+**朗读音频按需合成（2026-12-01 修复）**：`POST /api/books/{id}/chapters/{idx}/speech` 只建句子表，
+不阻塞合成；但 `UtteranceOut.audio_url` 在 `mode=edge` 时**始终**指向
+`/api/utterances/{id}/audio`，即使 `ready=false`。前端点播放直接请求该地址，服务端现场合成并落盘。
+旧实现只在 `audio_path` 存在时给 URL，前端拿不到 URL 就退回浏览器 `speechSynthesis`，
+系统默认女声覆盖了 Edge 男声——试听正常、正文女声的根因。
+
+**手动标记例外（2026-12-01 追加）**：`POST /api/books/{id}/progress/mark` 带 `force=True`，
+允许把进度调回用户点击时的章与段。前端播放条上的「读到这儿」按钮调用它；自动进度仍只进不退。
+判定逻辑：打开任意一章立即记该章；播放时当前句变化 2.5s 防抖再记章 + 句号；因此「翻到第 511 章看一眼」
+也会被记成读到 511——这正是需要手动标记的原因。
+
 **前后端的分工**：前端仍在 localStorage 存一份（刷新即恢复，不依赖网络），
 后端这份是**权威**——打开书时取「本地与服务端的较大值」。服务端那份的唯一消费者是陪读模式的过滤，
 M2 遗留的「进度只在前端」这条技术债到此关闭。
@@ -858,5 +990,20 @@ M2 遗留的「进度只在前端」这条技术债到此关闭。
 | 播放键 | 句子表还没建好时**也不禁用**，点一下给出「正在准备」提示 | 之前把 `cursor` 误写成 `not-allowed`，鼠标一上去像「不能点」，其实能点 |
 | 目录 | 顶部输入框**同时承担搜索与跳转**：输入标题片段即时过滤；输入纯数字按**章号**处理，回车直接跳转；列表**分批懒加载**（每批 200 条，滚到底自动续），不再截断或提示「还有 N 条未列出」；每次打开自动滚到当前章 | 剑来 1221 章、三体 72 章，全量列表只能靠滚，但一次渲染上千个 DOM 又太卡 |
 | 减少动效 | 跟随与皮肤切换都尊重 `prefers-reduced-motion`，退化为直接跳转 | 前庭敏感用户 |
+| 音色 >3 | 新建第 4 个「非 Edge 内置」音色档案时弹**普通确认**：说明性能开销与多供应商账单会叠加；勾「不再提醒」后写入 localStorage，之后不再弹 | 这是配置行为，不是每次花钱，反复打断很烦 |
+| 预生成 >5 章 | 弹**强确认**（见 §9.2）：必须手打「我已知晓风险」才能点确认，且**没有「不再提醒」** | 一点就是几十上百章的钱，必须让手停下来 |
 
-实现位置：`components/ChapterNav.vue`（两处复用的翻章条）、`composables/useAutoCenter.ts`（跟随逻辑）。
+### 9.2 强确认组件（StrongConfirm）
+
+用途：预生成范围 > 5 章、未来其他「一次操作可能产生大额账单」的入口。
+
+| 项 | 规定 |
+|---|---|
+| 关闭方式 | 只有「取消」按钮。**点遮罩、按 ESC、右上角 × 都不生效**（关闭图标禁用） |
+| 确认前提 | 输入框内容去空格后**精确等于**「我已知晓风险」，确认按钮才从 disabled 变可用 |
+| 内容 | 必须列出：章数、预计字符数、将使用的供应商、单价与按当前单价估算的金额、当前预算余量 |
+| 记忆 | **不记忆、不提供「不再提醒」**；每次触发都要重新输入 |
+| 取消 | 取消后表单保持原样，不自动改成安全值（避免「帮你改小了但你不知道」） |
+| 可访问性 | 输入框自动聚焦；`aria-modal`；确认按钮不预聚焦 |
+
+实现位置：`components/StrongConfirm.vue`（通用），由 `VoicePanel.vue` / 预生成对话框复用。

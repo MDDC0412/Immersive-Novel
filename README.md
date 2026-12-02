@@ -14,9 +14,9 @@
 | — | 需求冻结、实现方案、开发规范、视觉方向 | ✅ 完成 |
 | M1 | 骨架 + 书架 + 解析切章 + 阅读器 + 能力总览 + Docker | ✅ 完成 |
 | M2 | TTS 播放器 + 句级高亮同步 | ✅ 完成 |
-| M3 | 索引 + 三路召回 + 双层检索 + 双模式问答 | 🚧 进行中（① 供应商体系已完成） |
-| M4 | 场景切分 + 生图预生成队列 + 插图播放 | ⬜ |
-| M5 | 角色音色（7 槽 + 克隆）+ 成本预估与记账 | ⬜ |
+| M3 | 索引 + 三路召回 + 双层检索 + 双模式问答 | ✅ 完成 |
+| M4 | 场景切分 + 生图预生成队列 + 插图播放 | ✅ 完成 |
+| M5 | 记账与预算 + 多音色/克隆 + 预生成与缓存 + 提示词/产出物管理 | 🚧 进行中（前后端已完成，待本机验收） |
 
 ---
 
@@ -132,6 +132,8 @@ data/         运行时数据（gitignore）
 | ebooklib | .epub 解析 | **AGPL-3.0-or-later** | https://github.com/aerkalov/ebooklib |
 | markdown-it-py | Markdown 解析 | MIT | https://github.com/executablebooks/markdown-it-py |
 | charset-normalizer | 编码识别 | MIT | https://github.com/jawah/charset_normalizer |
+| edge-tts | 免费 TTS 兜底（朗读降级链最后一级） | **LGPL-3.0** | https://github.com/rany2/edge-tts |
+| tzdata | Windows / slim 镜像的时区数据（预算周期按本地自然日切分） | Apache-2.0 | https://github.com/python/tzdata |
 | Vue | 前端框架 | MIT | https://github.com/vuejs/core |
 | Vite | 构建工具 | MIT | https://github.com/vitejs/vite |
 | Pinia | 状态管理 | MIT | https://github.com/vuejs/pinia |

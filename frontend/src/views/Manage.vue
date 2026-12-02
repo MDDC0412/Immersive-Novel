@@ -6,6 +6,7 @@ import { ArrowLeft } from "@element-plus/icons-vue";
 import AssetManager from "@/components/AssetManager.vue";
 import PromptManager from "@/components/PromptManager.vue";
 import StoragePanel from "@/components/StoragePanel.vue";
+import GithubLink from "@/components/GithubLink.vue";
 import ThemeToggle from "@/components/ThemeToggle.vue";
 
 /**
@@ -25,6 +26,7 @@ const tab = ref("prompts");
         <p class="sub">提示词、图片、音频、清理。改坏了都能恢复或重生成。</p>
       </div>
       <div class="tools">
+        <GithubLink />
         <ThemeToggle />
         <button class="ghost" @click="router.push({ name: 'shelf' })">
           <el-icon><ArrowLeft /></el-icon>

@@ -16,6 +16,7 @@ import { booksApi, type Book } from "@/api/books";
 import ChatPanel from "@/components/ChatPanel.vue";
 import CoverDialog from "@/components/CoverDialog.vue";
 import IndexPanel from "@/components/IndexPanel.vue";
+import GithubLink from "@/components/GithubLink.vue";
 import ThemeToggle from "@/components/ThemeToggle.vue";
 import { useCapabilityStore } from "@/stores/capability";
 
@@ -264,6 +265,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="shelf-head-right">
+        <GithubLink />
         <ThemeToggle />
         <button class="ghost icon-btn" @click="chatOpen = true">
           <el-icon><ChatDotRound /></el-icon>

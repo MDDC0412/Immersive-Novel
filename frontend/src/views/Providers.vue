@@ -7,6 +7,7 @@ import { ArrowLeft, Connection, Delete, Edit, Plus } from "@element-plus/icons-v
 import { providersApi, type Provider } from "@/api/providers";
 import CostPanel from "@/components/CostPanel.vue";
 import ProviderForm from "@/components/ProviderForm.vue";
+import GithubLink from "@/components/GithubLink.vue";
 import ThemeToggle from "@/components/ThemeToggle.vue";
 import { useCapabilityStore } from "@/stores/capability";
 
@@ -157,6 +158,7 @@ onMounted(() => void refresh());
         <p class="sub">密钥加密存库、接口只回打码值；改完立即生效，不用重启。</p>
       </div>
       <div class="tools">
+        <GithubLink />
         <ThemeToggle />
         <button class="ghost" @click="router.push({ name: 'shelf' })">
           <el-icon><ArrowLeft /></el-icon>

@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { ArrowLeft, RefreshRight, VideoPause, VideoPlay } from "@element-plus/icons-vue";
 
 import { booksApi, type Job, type JobList } from "@/api/books";
+import GithubLink from "@/components/GithubLink.vue";
 import ThemeToggle from "@/components/ThemeToggle.vue";
 
 /**
@@ -221,6 +222,7 @@ onBeforeUnmount(() => window.clearInterval(timer));
           <el-icon><RefreshRight /></el-icon>
           刷新
         </button>
+        <GithubLink />
         <ThemeToggle />
         <button class="ghost" @click="router.push({ name: 'shelf' })">
           <el-icon><ArrowLeft /></el-icon>

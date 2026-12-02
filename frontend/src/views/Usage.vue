@@ -4,6 +4,7 @@ import { ArrowLeft } from "@element-plus/icons-vue";
 
 import BudgetPanel from "@/components/BudgetPanel.vue";
 import UsagePanel from "@/components/UsagePanel.vue";
+import GithubLink from "@/components/GithubLink.vue";
 import ThemeToggle from "@/components/ThemeToggle.vue";
 
 const router = useRouter();
@@ -18,6 +19,7 @@ const router = useRouter();
         <p class="sub">账单是真相，预估值是参考。超限只暂停、不删除，随时可以恢复。</p>
       </div>
       <div class="tools">
+        <GithubLink />
         <ThemeToggle />
         <button class="ghost" @click="router.push({ name: 'shelf' })">
           <el-icon><ArrowLeft /></el-icon>

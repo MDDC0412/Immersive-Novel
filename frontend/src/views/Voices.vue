@@ -4,6 +4,7 @@ import { useRouter } from "vue-router";
 import { ArrowLeft } from "@element-plus/icons-vue";
 
 import { booksApi, type Book } from "@/api/books";
+import GithubLink from "@/components/GithubLink.vue";
 import ThemeToggle from "@/components/ThemeToggle.vue";
 import VoicePanel from "@/components/VoicePanel.vue";
 
@@ -31,6 +32,7 @@ onMounted(async () => {
         </p>
       </div>
       <div class="tools">
+        <GithubLink />
         <ThemeToggle />
         <button class="ghost" @click="router.push({ name: 'reader', params: { bookId } })">
           <el-icon><ArrowLeft /></el-icon>

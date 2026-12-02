@@ -271,6 +271,9 @@ function pollTts(chapterId: number) {
         stopTtsPoll();
         prefetching.value = false;
         ttsProgress.value = 100;
+        // 预生成跑完了：刷新本章 ready 标记与目录统计，顶部「已预生成」立刻变满
+        void player.refreshSpeech();
+        void loadAudioStats();
         ElMessage.success("本章音频已全部缓存，现在播放不用再等");
       } else if (job.status === "failed" || job.status === "canceled") {
         stopTtsPoll();
@@ -541,6 +544,15 @@ onBeforeUnmount(() => {
         <b>{{ book?.title ?? "…" }}</b>
         <span v-if="chapterTitle && chapterTitle !== book?.title">· {{ chapterTitle }}</span>
       </div>
+      <!-- 当前章用当前音色预生成了多少句：不用打开目录也能看见 -->
+      <span
+        v-if="player.readyCount"
+        class="ready-chip"
+        :class="{ full: player.readyCount >= player.total }"
+        :title="`当前音色已合成 ${player.readyCount}/${player.total} 句`"
+      >
+        已预生成 {{ player.readyCount }}/{{ player.total }}
+      </span>
       <div class="tools">
         <ChapterNav compact :can-prev="canPrev" :can-next="canNext" @prev="go(-1)" @next="go(1)" />
         <button class="ghost" @click="tocOpen = true">

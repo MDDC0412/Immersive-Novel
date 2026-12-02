@@ -40,6 +40,9 @@ export const usePlayerStore = defineStore("player", {
     mode: (state): string => state.speech?.mode ?? "browser",
     current: (state): Utterance | null => state.speech?.utterances[state.idx] ?? null,
     total: (state): number => state.speech?.utterances.length ?? 0,
+    /** 当前章有多少句已经用当前音色合成好（预生成完成度，界面直接显示）。 */
+    readyCount: (state): number =>
+      (state.speech?.utterances ?? []).filter((item) => item.ready).length,
     /** 段落序号 → 该段的句子列表，渲染时按区间切 span */
     bySegment: (state): Map<number, Utterance[]> => {
       const map = new Map<number, Utterance[]>();
@@ -114,6 +117,16 @@ export const usePlayerStore = defineStore("player", {
       for (const url of audioCache.values()) URL.revokeObjectURL(url);
       audioCache.clear();
       audioFetching.clear();
+    },
+
+    /** 只换句子表，不动进度与播放：预生成完成后刷新 ready/audio_url，界面马上更新。 */
+    async refreshSpeech() {
+      if (!this.bookId) return;
+      try {
+        this.speech = await booksApi.prepareSpeech(this.bookId, this.chapterIdx);
+      } catch {
+        // 刷不到就算了，正在播的音频不受影响
+      }
     },
 
     /** 把后面几帧的音频先合成好；失败就算了，真正播到时还会按需请求。 */

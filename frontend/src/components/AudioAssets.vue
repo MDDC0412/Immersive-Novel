@@ -227,7 +227,9 @@ onMounted(() => void load());
       <article v-for="group in book.chapters" :key="group.chapter_id" class="aa-chapter">
         <div class="aa-chapter-head" @click="toggle(group)">
           <span class="aa-idx">第 {{ group.chapter_idx + 1 }} 章</span>
-          <b class="aa-title">{{ group.chapter_title }}</b>
+          <b class="aa-title" :class="{ done: group.ready >= group.sentences }">
+            {{ group.chapter_title }}
+          </b>
           <span class="aa-meta">
             {{ group.audio }}/{{ group.sentences }} 句 · {{ formatBytes(group.bytes) }}
           </span>
@@ -405,6 +407,10 @@ onMounted(() => void load());
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 500;
+}
+/* 当前音色已经整章合成完：标题加粗，和目录里的「已预生成」一致 */
+.aa-title.done {
+  font-weight: 600;
 }
 .aa-meta {
   flex: none;

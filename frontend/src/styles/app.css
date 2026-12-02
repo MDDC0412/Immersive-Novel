@@ -316,6 +316,22 @@ button:disabled {
   font-weight: 400;
 }
 
+/* 当前章「已预生成 x/y」：放在标题与工具之间，标题再长也不会被截掉 */
+.ready-chip {
+  flex: none;
+  padding: 1px 8px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-pill);
+  color: var(--fg-3);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.ready-chip.full {
+  border-color: var(--accent-2);
+  color: var(--accent-2);
+}
+
 .tools {
   display: flex;
   gap: var(--sp-1);

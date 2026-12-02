@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import struct
 import wave
 
 import pytest
@@ -153,7 +154,7 @@ async def test_dashscope_downloads_url_without_auth(monkeypatch):
     wav = _wav(0.2)
 
     async def fake_json(spec, method, url, **kwargs):
-        assert url.endswith("/services/aigc/multimodal-generation/generation")
+        assert url.endswith("/services/audio/tts/SpeechSynthesizer")
         return {
             "status_code": 200,
             "output": {"audio": {"url": "https://oss.example/a.wav", "data": ""}},
@@ -278,6 +279,14 @@ async def test_dashscope_clone_returns_deploying(monkeypatch):
     assert [call["input"]["action"] for call in calls] == ["create_voice", "query_voice"]
     assert result.status == "deploying"
     assert result.voice_id.startswith("qwen-audio")
+
+
+def test_wav_duration_clamps_placeholder_header():
+    data = bytearray(_wav(1.0))
+    struct.pack_into("<I", data, 4, 0x3FFFFFFD)
+    struct.pack_into("<I", data, 40, 0x3FFFFFFD)
+    duration = tts.wav_duration_ms(bytes(data))
+    assert 900 <= duration <= 1100
 
 
 def test_dashscope_root_strips_full_endpoint():

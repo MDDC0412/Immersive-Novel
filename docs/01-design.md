@@ -515,7 +515,7 @@ utterances(
 | protocol | 合成端点 | 响应 | 关键约束 |
 |---|---|---|---|
 | `openai` | `POST {base}/audio/speech` | 音频二进制 | 直接落盘 |
-| `dashscope` | `POST {base}/services/aigc/multimodal-generation/generation` | `output.audio.url`（24h） | **单次 ≤600 字**；按标点切分后拼接；时长按字数估并标 estimated |
+| `dashscope` | `POST {base}/services/audio/tts/SpeechSynthesizer` | `output.audio.url` / `data` | **Qwen-Audio-TTS 专用**；input 用 `text/voice/format/sample_rate`；**单次 ≤600 字**；按标点切分后拼接；WAV 头占位会按真实字节数修正时长 |
 | `minimax` | `POST {base}/v1/t2a_v2` | `data.audio`（**hex**）或 `output_format=url` | 时长取 `extra_info.audio_length`（ms）；部分账号要 `GroupId` |
 | `custom` | 用户配置的 URL | `binary / base64 / hex / url` 四选一 | 只允许白名单占位符，不执行表达式 |
 

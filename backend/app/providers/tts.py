@@ -106,13 +106,22 @@ def split_text(text: str, limit: int) -> list[str]:
 
 
 def wav_duration_ms(data: bytes) -> int:
-    """读 WAV 头算真实时长；不是 WAV 就返回 0。"""
+    """读 WAV 头算真实时长；不是 WAV 就返 0。
+
+    Qwen-Audio-TTS 的 WAV 头有时把 `data` 长度写成 0x3FFFFFFD（流式占位），
+    `wave` 读出来会是几万秒。这里用实际字节数兜底，避免进度条/拖动被带偏。
+    """
     try:
         with wave.open(io.BytesIO(data)) as reader:
             rate = reader.getframerate()
-            if not rate:
+            frame_size = reader.getnchannels() * reader.getsampwidth()
+            if not rate or not frame_size:
                 return 0
-            return int(reader.getnframes() / rate * 1000)
+            frames = reader.getnframes()
+            actual = max(0, len(data) // frame_size)
+            if frames <= 0 or (actual and frames > actual):
+                frames = actual
+            return int(frames / rate * 1000)
     except (wave.Error, EOFError, OSError):
         return 0
 
@@ -230,15 +239,16 @@ async def _dashscope(
     payload = await request_json(
         replace(spec, timeout=TTS_TIMEOUT),
         "POST",
-        f"{_dashscope_root(spec)}/services/aigc/multimodal-generation/generation",
+        f"{_dashscope_root(spec)}/services/audio/tts/SpeechSynthesizer",
         json={
             "model": model,
             "input": {
                 "text": text,
-                "voice": voice or "Cherry",
-                "language_type": spec.extra.get("language_type", "Chinese"),
+                # Qwen-Audio-TTS 的系统音色形如 longanhuan_v3.1；克隆/设计返回的 voice_id 直接传
+                "voice": voice or str(spec.extra.get("default_voice") or "longanhuan_v3.1"),
+                "format": "wav",
+                "sample_rate": 24000,
             },
-            **({"parameters": spec.extra["parameters"]} if spec.extra.get("parameters") else {}),
         },
         attempts=1,
     )

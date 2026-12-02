@@ -43,6 +43,9 @@ class SpeechPrefetchIn(BaseModel):
     chapter_from: int = Field(default=0, ge=0)
     chapter_to: int | None = Field(default=None, ge=0)
     risk_ack: str = Field(default="", max_length=32)
+    # 同时发给 TTS 的句子数；每句仍是独立音频，句级高亮/拖动不受影响。
+    # 默认 3：阿里网关在 4 路并发时容易 429，调低即可。
+    concurrency: int = Field(default=3, ge=1, le=6)
 
 
 class SpeechPrefetchOut(BaseModel):

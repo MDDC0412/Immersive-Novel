@@ -14,6 +14,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -22,7 +24,8 @@ from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError, ErrorCode
-from app.db.models import Chapter, ReadingProgress, TaskJob
+from app.db.models import Chapter, ReadingProgress, TaskJob, Utterance, VoiceProfile
+from app.db.session import SessionLocal
 from app.services import library, settings
 from app.services.tts import service as tts_service
 from app.services.tts import voices
@@ -114,6 +117,7 @@ async def prefetch(
     chapter_from: int = 0,
     chapter_to: int | None = None,
     risk_ack: str = "",
+    concurrency: int = 3,
 ) -> dict[str, object]:
     plan = await resolve_plan(
         session,
@@ -124,6 +128,8 @@ async def prefetch(
         chapter_to=chapter_to,
     )
     check_risk(plan, risk_ack)
+    # 并发是任务参数：同一本书下次用别的并发数，要重新入队才生效
+    payload = json.dumps({"concurrency": max(1, min(6, int(concurrency)))})
 
     enqueued = 0
     skipped = 0
@@ -140,6 +146,7 @@ async def prefetch(
             book_id=book_id,
             ref_id=chapter.id,
             priority=priority,
+            payload_json=payload,
         )
         if job.status == "done":
             # 队列的幂等会把「同 kind + ref_id 已完成」直接返回，不会重新跑。
@@ -151,6 +158,7 @@ async def prefetch(
                     book_id=book_id,
                     ref_id=chapter.id,
                     priority=priority,
+                    payload_json=payload,
                     force=True,
                 )
             else:
@@ -166,6 +174,102 @@ async def prefetch(
         "chars": plan.chars,
         "chapter_idxs": [chapter.idx for chapter in plan.chapters],
     }
+
+
+def _concurrency_of(job: TaskJob) -> int:
+    """任务里带的并发数；缺省 1（串行），夹在 1–6。"""
+    try:
+        raw = json.loads(job.payload_json or "{}")
+    except ValueError:
+        return 1
+    if not isinstance(raw, dict):
+        return 1
+    try:
+        value = int(raw.get("concurrency", 1))
+    except (TypeError, ValueError):
+        return 1
+    return max(1, min(6, value))
+
+
+async def _synth_one(utterance_id: int, profile: VoiceProfile) -> None:
+    """合成一句，**必须用独立会话**：并发时不能几个协程共用一个 AsyncSession。"""
+    async with SessionLocal() as worker:
+        row = await worker.get(Utterance, utterance_id)
+        if row is None:
+            return
+        await tts_service.ensure_audio(worker, row, profile=profile)
+
+
+async def _run_parallel(
+    session: AsyncSession,
+    job: TaskJob,
+    chapter: Chapter,
+    items: list[Utterance],
+    concurrency: int,
+) -> None:
+    """并发合成：每句仍是独立音频，只是把「下一句」的等待时间叠起来。
+
+    并发单位是「句」，不是「章」：一章内的句子按 `concurrency` 个一批一起请求，
+    批与批之间串行。批内每句各开一个会话，写入的是各自的行与各自的音频文件，互不冲突。
+    """
+    total = max(1, len(items))
+    profiles = await voices.ensure_defaults(session, chapter.book_id)
+    pending: list[tuple[Utterance, VoiceProfile]] = []
+    succeeded = 0
+    for item in items:
+        profile = await voices.resolve_for_utterance(session, item, profiles)
+        if voices.is_browser(profile):
+            succeeded += 1  # 浏览器音色不用合成，直接算完成
+        else:
+            pending.append((item, profile))
+    attempted = len(pending)
+    if attempted == 0:
+        return
+
+    first_error: AppError | None = None
+    done = total - attempted
+    for start in range(0, attempted, concurrency):
+        # 取消只在批与批之间检查：已经开始的那一批（最多 3 句）会跑完，
+        # 再往后一句都不合成，不会出现「点了取消还在持续花钱」。
+        if sa_inspect(job).persistent:
+            await session.refresh(job)
+            if job.status == "canceled":
+                logger.info("朗读预生成任务 %s 已取消，停在 %d/%d 句", job.id, done, total)
+                return
+        chunk = pending[start : start + concurrency]
+        outcomes = await asyncio.gather(
+            *(_synth_one(item.id, profile) for item, profile in chunk),
+            return_exceptions=True,
+        )
+        for (item, _profile), outcome in zip(chunk, outcomes, strict=True):
+            done += 1
+            if isinstance(outcome, AppError):
+                if outcome.code == ErrorCode.BUDGET_EXCEEDED:
+                    # 预算超限立刻停：继续跑只会把已经超的钱再超一遍
+                    raise outcome
+                first_error = first_error or outcome
+                logger.warning("第 %s 句合成失败：%s", item.idx, outcome.message)
+            elif isinstance(outcome, BaseException):
+                first_error = first_error or AppError(
+                    ErrorCode.PROVIDER_UNAVAILABLE,
+                    "朗读合成失败，已跳过这一句。",
+                    detail=f"{type(outcome).__name__}: {outcome}"[:200],
+                    retryable=True,
+                    status_code=503,
+                )
+                logger.warning("第 %s 句合成异常：%r", item.idx, outcome)
+            else:
+                succeeded += 1
+        await report(
+            session,
+            job,
+            progress=5 + int(90 * done / total),
+            stage="tts",
+            detail=f"第 {chapter.idx + 1} 章：{done}/{total} 句（并发 {concurrency}）",
+        )
+
+    if attempted and succeeded == 0 and first_error is not None:
+        raise first_error
 
 
 async def handle_tts(session: AsyncSession, job: TaskJob) -> None:
@@ -187,6 +291,12 @@ async def handle_tts(session: AsyncSession, job: TaskJob) -> None:
         stage="tts",
         detail=f"第 {chapter.idx + 1} 章：{total} 句待合成",
     )
+
+    concurrency = _concurrency_of(job)
+    if concurrency > 1:
+        # 可选并发：每句仍是独立音频；批内并发、批间串行，取消在批间生效
+        await _run_parallel(session, job, chapter, items, concurrency)
+        return
 
     attempted = 0
     succeeded = 0

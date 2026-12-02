@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 import uuid
@@ -293,6 +294,43 @@ async def test_prefetch_skips_chapter_already_ready(monkeypatch):
 
     assert result["enqueued"] == 0
     assert result["skipped"] == 1
+
+
+async def test_handle_tts_runs_sentences_in_parallel(monkeypatch):
+    """任务里带 concurrency 时，一批句子要真的同时在跑（每句仍是独立会话/独立音频）。"""
+    async with SessionLocal() as session:
+        chapters = await _book_with_chapters(session, count=1)
+        chapter = chapters[0]
+        job = TaskJob(
+            kind="tts",
+            book_id=chapter.book_id,
+            ref_id=chapter.id,
+            status="running",
+            payload_json='{"concurrency": 2}',
+        )
+        session.add(job)
+        await session.commit()
+        await session.refresh(job)
+
+        active = 0
+        peak = 0
+        seen: list[int] = []
+
+        async def fake_ensure(worker, utterance, **kwargs):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            seen.append(utterance.idx)
+            await asyncio.sleep(0.05)
+            utterance.status = "ready"
+            await worker.commit()
+            active -= 1
+
+        monkeypatch.setattr(tts_service, "ensure_audio", fake_ensure)
+        await prefetch.handle_tts(session, job)
+
+    assert peak >= 2, "两句应该同时在合成，而不是一句等一句"
+    assert sorted(seen) == [0, 1]
 
 
 async def test_handle_tts_stops_after_cancel(monkeypatch):

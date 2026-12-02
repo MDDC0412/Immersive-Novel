@@ -937,6 +937,11 @@ BM25 这一路很关键：倒排表本就是全库共享的（一个 token 的 p
 不缺就跳过并在响应里返回 `skipped`。跑动中的任务每句检查一次状态，取消后立即停，
 任务收尾也不会把 `canceled` 覆盖成 `done`（否则界面显示成功，账单却已经花出去了）。
 
+**预生成并发可调（2026-12-02）**：`SpeechPrefetchIn.concurrency`（1–6，默认 3）跟着任务写进
+`payload_json`。执行时按「句」分批：批内每句各开一个 `SessionLocal` 会话合成、写自己的音频文件，
+批间串行，进度按批上报，取消在批间生效。**每句仍是独立音频**，所以句级高亮、拖动跳句、逐句纠正
+都不受影响；上游 429 限流时把并发调回 1–2。
+
 **产出物按「书 → 章」分组（2026-12-02）**：`GET /api/assets/audio/summary` 只回章级汇总
 （句子数 / 有音频数 / 当前音色就绪数 / 大小），展开某章再拉 `GET /api/assets/audio?chapter_id=`；
 图片走 `GET /api/assets/images?offset=&limit=` 分页。列表项带 `current_voice`，

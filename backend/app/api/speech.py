@@ -228,5 +228,6 @@ async def prefetch_speech(
         chapter_from=payload.chapter_from,
         chapter_to=payload.chapter_to,
         risk_ack=payload.risk_ack,
+        concurrency=payload.concurrency,
     )
     return SpeechPrefetchOut(**result)

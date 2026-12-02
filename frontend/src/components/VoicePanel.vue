@@ -72,6 +72,19 @@ const budgetRemaining = ref<number | null>(null);
 const budgetKnown = ref(false);
 /** 本书的朗读策略：读到「未预生成」的章节时怎么办；inherit = 跟随全局。 */
 const bookPolicy = ref<TtsPolicy>("inherit");
+
+/**
+ * 策略是「设置」，改完立刻落库——绝不能等到点「开始预生成」才保存：
+ * 那个按钮同时会真的排队合成，用户只想改设置却被迫触发一次生成。
+ */
+async function savePolicy(value: TtsPolicy) {
+  try {
+    await booksApi.setTtsPolicy(props.bookId, value);
+    ElMessage.success("朗读策略已保存到本书");
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : "朗读策略保存失败");
+  }
+}
 const prefetchForm = reactive({
   scope: "current" as "current" | "next_n" | "range" | "all",
   next_n: 1,
@@ -636,12 +649,6 @@ async function openPrefetch() {
 }
 
 async function submitPrefetch() {
-  // 先把「读到未预生成章节时怎么办」存下来：这是本书的长期偏好，与本次预生成一起确认
-  try {
-    await booksApi.setTtsPolicy(props.bookId, bookPolicy.value);
-  } catch {
-    // 存不上不影响预生成本身
-  }
   const body: SpeechPrefetchIn = {
     scope: prefetchForm.scope,
     next_n: Math.max(1, prefetchForm.next_n),
@@ -1058,7 +1065,7 @@ onBeforeUnmount(() => {
           </p>
         </el-form-item>
         <el-form-item label="读到未预生成">
-          <el-select v-model="bookPolicy" style="width: 100%">
+          <el-select v-model="bookPolicy" style="width: 100%" @change="savePolicy">
             <el-option label="跟随全局设置" value="inherit" />
             <el-option label="每次询问（默认）" value="ask" />
             <el-option label="浏览器朗读 · 免费，音质一般" value="browser" />

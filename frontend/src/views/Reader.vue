@@ -524,11 +524,19 @@ const policyPending = ref({ count: 0, chars: 0 });
 const policyRemember = ref(true);
 let resolvePolicy: ((value: "browser" | "edge" | "cloud" | null) => void) | null = null;
 
+/** 策略归一化：读不到 / 认不出的一律当「每次询问」，绝不让未知值落到「云端照播」。 */
+function normalizePolicy(value: unknown): TtsPolicy {
+  return value === "browser" || value === "edge" || value === "cloud" || value === "ask"
+    ? value
+    : "ask";
+}
+
 async function loadTtsPolicy() {
   try {
     const settings = await settingsApi.get();
     const override = book.value?.tts_policy as TtsPolicy | null | undefined;
-    ttsPolicy.value = override ?? settings.tts_playback_policy;
+    // 书级覆盖优先；没有覆盖就用全局；全局也没有（旧后端 / 字段缺失）就 ask
+    ttsPolicy.value = override ?? normalizePolicy(settings.tts_playback_policy);
   } catch {
     ttsPolicy.value = "ask";
   }
@@ -582,9 +590,14 @@ async function ensurePlaybackAllowed(): Promise<boolean> {
   if (player.speechEngine === "browser") return true;
 
   const pending = speech.utterances.filter((u) => u.engine !== "browser" && !u.ready);
-  if (pending.length === 0) return true;
+  if (pending.length === 0) {
+    // 整章都已合成过：放行。不会再产生新调用，那笔钱早就花过了。
+    player.allowCloud();
+    return true;
+  }
 
-  let policy = ttsPolicy.value;
+  // 认不出的策略值一律当 ask：安全默认值只能往「不花钱」的方向偏
+  let policy = normalizePolicy(ttsPolicy.value);
   if (policy === "ask" || policy === "inherit") {
     const choice = await askPlaybackPolicy({
       count: pending.length,
@@ -593,7 +606,10 @@ async function ensurePlaybackAllowed(): Promise<boolean> {
     if (!choice) return false;
     policy = choice;
   }
-  if (policy === "cloud") return true;
+  if (policy === "cloud") {
+    player.allowCloud();
+    return true;
+  }
   if (player.speechEngine === policy) return true;
   // 降级：按所选引擎重新载入本章句子表（browser 走本机，edge 走免费服务端）
   return await loadChapter(player.chapterIdx, { save: false, engine: policy as SpeechEngine });
@@ -879,6 +895,7 @@ onBeforeUnmount(() => {
       v-model="policyOpen"
       title="本章还没有预生成朗读音频"
       width="460px"
+      class="policy-dialog"
       :close-on-click-modal="false"
       @closed="settlePolicy(null)"
     >
@@ -897,8 +914,10 @@ onBeforeUnmount(() => {
         本书都按这个选择，不再询问（可在设置里恢复）
       </el-checkbox>
       <template #footer>
-        <button class="ghost" @click="settlePolicy(null)">取消</button>
-        <button class="primary" @click="confirmPolicy">开始播放</button>
+        <div class="policy-actions">
+          <button class="ghost" @click="settlePolicy(null)">取消</button>
+          <button class="ghost primary" @click="confirmPolicy">开始播放</button>
+        </div>
       </template>
     </el-dialog>
   </div>

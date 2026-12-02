@@ -48,6 +48,12 @@ export const usePlayerStore = defineStore("player", {
      * 刷新句子表必须沿用「这批数据是怎么来的」，否则会把免费档位刷回云端。
      */
     speechEngine: "auto" as SpeechEngine,
+    /**
+     * 本章是否已获得「云端按需合成」的许可。
+     * 只有播放前的确认闸门放行后才会置为 true；换章自动复位。
+     * 这是一道**硬闸**：任何路径想直接拿云端音频，先过它。
+     */
+    cloudAllowed: false,
   }),
 
   getters: {
@@ -85,6 +91,8 @@ export const usePlayerStore = defineStore("player", {
       this.buffering = false;
       this.clearAudioCache();
       this.loading = true;
+      // 新的一章重新要许可：没确认过就不许云端合成
+      this.cloudAllowed = false;
       // 换章了：同章刷新的在途结果已经没意义，先作废掉
       refreshLatest.invalidate();
       this.engine = options.engine ?? "auto";
@@ -294,10 +302,21 @@ export const usePlayerStore = defineStore("player", {
       localStorage.setItem(`novel:utt:${this.bookId}:${this.chapterIdx}`, String(this.idx));
     },
 
+    /** 播放前的确认闸门放行后调用；换章会自动复位。 */
+    allowCloud() {
+      this.cloudAllowed = true;
+    },
+
     async playAudio() {
       const item = this.current;
       if (!item) return;
       const cached = audioCache.get(item.id) ?? null;
+      // 硬闸：云端档位没拿到许可时，绝不请求 /audio（那会真的计费）。
+      // 已在缓存里的音频不受影响——那笔钱早就花过了。
+      if (!cached && this.speechEngine !== "edge" && !this.cloudAllowed) {
+        this.speakBrowser();
+        return;
+      }
       const url =
         cached ?? item.audio_url ?? (item.id > 0 ? `/api/utterances/${item.id}/audio` : null);
       if (!url) {

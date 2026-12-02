@@ -254,6 +254,71 @@ async def test_handle_tts_synthesizes_all_sentences(monkeypatch):
     assert seen == [0, 1]
 
 
+async def test_prefetch_requeues_finished_chapter_when_audio_missing():
+    """已完成的任务不能挡住「音色换了要重合成」：必须再排一个新任务。"""
+    prefetch.install()
+    async with SessionLocal() as session:
+        chapters = await _book_with_chapters(session, count=1)
+        chapter = chapters[0]
+        session.add(TaskJob(kind="tts", book_id=chapter.book_id, ref_id=chapter.id, status="done"))
+        await session.commit()
+
+        queue = JobQueue(SessionLocal)
+        result = await prefetch.prefetch(session, queue, chapter.book_id, scope="current")
+        jobs = list(
+            await session.scalars(select(TaskJob).where(TaskJob.kind == "tts").order_by(TaskJob.id))
+        )
+
+    assert result["enqueued"] == 1
+    assert result["skipped"] == 0
+    assert len(jobs) == 2
+    assert jobs[-1].status == "queued"
+
+
+async def test_prefetch_skips_chapter_already_ready(monkeypatch):
+    prefetch.install()
+
+    async def fake_needs(session, chapter):
+        return False
+
+    monkeypatch.setattr(tts_service, "chapter_needs_audio", fake_needs)
+    async with SessionLocal() as session:
+        chapters = await _book_with_chapters(session, count=1)
+        chapter = chapters[0]
+        session.add(TaskJob(kind="tts", book_id=chapter.book_id, ref_id=chapter.id, status="done"))
+        await session.commit()
+
+        queue = JobQueue(SessionLocal)
+        result = await prefetch.prefetch(session, queue, chapter.book_id, scope="current")
+
+    assert result["enqueued"] == 0
+    assert result["skipped"] == 1
+
+
+async def test_handle_tts_stops_after_cancel(monkeypatch):
+    """取消正在跑的朗读任务要真的停下来：否则用户以为不花钱了，实际还在合成。"""
+    async with SessionLocal() as session:
+        chapters = await _book_with_chapters(session, count=1)
+        chapter = chapters[0]
+        job = TaskJob(kind="tts", book_id=chapter.book_id, ref_id=chapter.id, status="running")
+        session.add(job)
+        await session.commit()
+        await session.refresh(job)
+
+        seen: list[int] = []
+
+        async def fake_ensure(session, utterance, **kwargs):
+            seen.append(utterance.idx)
+            job.status = "canceled"
+            await session.commit()
+            return paths.data_dir() / "audio" / "stub.mp3"
+
+        monkeypatch.setattr(tts_service, "ensure_audio", fake_ensure)
+        await prefetch.handle_tts(session, job)
+
+    assert seen == [0], "取消后不应继续合成后面的句子"
+
+
 async def test_ensure_audio_replaces_audio_from_another_voice(monkeypatch):
     """换音色后旧音频必须作废：文件名带音色指纹，旧命名的文件一律视为失配。"""
     async with SessionLocal() as session:

@@ -47,6 +47,16 @@ class SpeechPrefetchIn(BaseModel):
 
 class SpeechPrefetchOut(BaseModel):
     enqueued: int = 0
+    # 已经用当前音色合成好、这次没再排队的章数
+    skipped: int = 0
     chapters: int = 0
     chars: int = 0
     chapter_idxs: list[int] = Field(default_factory=list)
+
+
+class ChapterSpeechStats(BaseModel):
+    """某章朗读就绪情况：目录据此把已预生成的章节加粗。"""
+
+    chapter_id: int
+    ready: int = 0
+    total: int = 0

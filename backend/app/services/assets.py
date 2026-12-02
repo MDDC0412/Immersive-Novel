@@ -14,13 +14,100 @@ import logging
 import shutil
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import paths
-from app.db.models import Book, Chapter, Entity, ImageAsset, Scene, Utterance, VoiceProfile
+from app.db.models import (
+    Book,
+    Chapter,
+    Entity,
+    ImageAsset,
+    Provider,
+    Scene,
+    Utterance,
+    VoiceProfile,
+)
+from app.services.tts import service as tts_service
+from app.services.tts import voices as voice_service
 
 logger = logging.getLogger("novel.assets")
+
+
+async def _is_current_voice(
+    session: AsyncSession,
+    row: Utterance,
+    profiles: dict[int, list[VoiceProfile]],
+    providers: dict[tuple[int, int], Provider | None],
+) -> bool:
+    """这句的音频是不是当前音色合成的（与播放器同一套指纹规则）。"""
+    if not row.audio_path:
+        return False
+    if row.book_id not in profiles:
+        profiles[row.book_id] = await voice_service.ensure_defaults(session, row.book_id)
+    profile = await voice_service.resolve_for_utterance(session, row, profiles[row.book_id])
+    if voice_service.is_browser(profile):
+        return False
+    key = (row.book_id, profile.provider_id or 0)
+    if key not in providers:
+        providers[key] = await voice_service.provider_of(session, profile)
+    signature = voice_service.profile_signature(profile, providers[key])
+    return tts_service.audio_is_current(row, signature)
+
+
+async def audio_summary(
+    session: AsyncSession, *, book_id: int | None = None
+) -> list[dict[str, object]]:
+    """按「书 → 章」汇总音频：多少句有音频、多少句是当前音色、占多大。
+
+    产出物界面先看这一层，再展开某一章到句子，避免几千条平铺在一起。
+    """
+    stmt = select(Utterance).where(Utterance.audio_path.is_not(None))
+    total_stmt = select(Utterance.chapter_id, func.count()).group_by(Utterance.chapter_id)
+    if book_id is not None:
+        stmt = stmt.where(Utterance.book_id == book_id)
+        total_stmt = total_stmt.where(Utterance.book_id == book_id)
+    rows = list(
+        await session.scalars(stmt.order_by(Utterance.book_id, Utterance.chapter_id, Utterance.idx))
+    )
+    totals = {int(cid): int(count) for cid, count in (await session.execute(total_stmt)).all()}
+    chapters = {
+        row.id: (row.book_id, row.idx, row.title) for row in await session.scalars(select(Chapter))
+    }
+    titles = {row.id: row.title for row in await session.scalars(select(Book))}
+
+    profiles: dict[int, list[VoiceProfile]] = {}
+    providers: dict[tuple[int, int], Provider | None] = {}
+    buckets: dict[int, dict[str, object]] = {}
+    for row in rows:
+        info = chapters.get(row.chapter_id)
+        if info is None:
+            continue
+        book, idx, title = info
+        bucket = buckets.setdefault(
+            row.chapter_id,
+            {
+                "book_id": book,
+                "book_title": titles.get(book, ""),
+                "chapter_id": row.chapter_id,
+                "chapter_idx": idx,
+                "chapter_title": title,
+                "sentences": totals.get(row.chapter_id, 0),
+                "audio": 0,
+                "ready": 0,
+                "bytes": 0,
+            },
+        )
+        bucket["audio"] = int(bucket["audio"]) + 1
+        target = _safe(row.audio_path or "")
+        bucket["bytes"] = int(bucket["bytes"]) + (
+            _size(target) if target else int(row.audio_bytes or 0)
+        )
+        if await _is_current_voice(session, row, profiles, providers):
+            bucket["ready"] = int(bucket["ready"]) + 1
+    return sorted(
+        buckets.values(), key=lambda item: (int(item["book_id"]), int(item["chapter_idx"]))
+    )
 
 
 def _size(path: Path) -> int:
@@ -106,14 +193,30 @@ async def overview(session: AsyncSession) -> dict[str, object]:
 
 
 async def list_images(
-    session: AsyncSession, *, book_id: int | None = None, limit: int = 200
-) -> list[dict[str, object]]:
-    stmt = select(ImageAsset).order_by(ImageAsset.id.desc()).limit(limit)
+    session: AsyncSession,
+    *,
+    book_id: int | None = None,
+    only_current: bool = False,
+    offset: int = 0,
+    limit: int = 200,
+) -> dict[str, object]:
+    stmt = select(ImageAsset)
+    count_stmt = select(func.count()).select_from(ImageAsset)
     if book_id is not None:
         stmt = stmt.where(ImageAsset.book_id == book_id)
+        count_stmt = count_stmt.where(ImageAsset.book_id == book_id)
+    if only_current:
+        stmt = stmt.where(ImageAsset.is_current.is_(True))
+        count_stmt = count_stmt.where(ImageAsset.is_current.is_(True))
+    total = int(await session.scalar(count_stmt) or 0)
+    rows = list(
+        await session.scalars(
+            stmt.order_by(ImageAsset.id.desc()).offset(max(0, offset)).limit(limit)
+        )
+    )
     titles = {row.id: row.title for row in await session.scalars(select(Book))}
     items: list[dict[str, object]] = []
-    for asset in await session.scalars(stmt):
+    for asset in rows:
         target = _safe(asset.path)
         items.append(
             {
@@ -131,45 +234,71 @@ async def list_images(
                 "created_at": asset.created_at.isoformat(),
             }
         )
-    return items
+    return {"items": items, "total": total}
 
 
 async def list_audio(
-    session: AsyncSession, *, book_id: int | None = None, limit: int = 200
-) -> list[dict[str, object]]:
-    stmt = (
-        select(Utterance)
-        .where(Utterance.audio_path.is_not(None))
-        .order_by(Utterance.id.desc())
-        .limit(limit)
+    session: AsyncSession,
+    *,
+    chapter_id: int,
+    keyword: str = "",
+    only_stale: bool = False,
+    offset: int = 0,
+    limit: int = 200,
+) -> dict[str, object]:
+    """某章已合成的句子（分页）。`only_stale` 只看换过音色、需要重合成的句子。"""
+    rows = list(
+        await session.scalars(
+            select(Utterance)
+            .where(Utterance.chapter_id == chapter_id, Utterance.audio_path.is_not(None))
+            .order_by(Utterance.idx)
+        )
     )
-    if book_id is not None:
-        stmt = stmt.where(Utterance.book_id == book_id)
-    rows = list(await session.scalars(stmt))
-    chapters = {row.id: (row.idx, row.title) for row in await session.scalars(select(Chapter))}
-    titles = {row.id: row.title for row in await session.scalars(select(Book))}
+    chapter = await session.get(Chapter, chapter_id)
+    book_title = ""
+    if chapter is not None:
+        book = await session.get(Book, chapter.book_id)
+        book_title = book.title if book is not None else ""
+    book_id = chapter.book_id if chapter is not None else 0
+    chapter_idx = chapter.idx if chapter is not None else 0
+    chapter_title = chapter.title if chapter is not None else ""
+
+    profiles: dict[int, list[VoiceProfile]] = {}
+    providers: dict[tuple[int, int], Provider | None] = {}
+    for bid in {row.book_id for row in rows}:
+        profiles[bid] = await voice_service.ensure_defaults(session, bid)
+    keyword = keyword.strip()
     items: list[dict[str, object]] = []
     for row in rows:
-        chapter_idx, chapter_title = chapters.get(row.chapter_id, (0, ""))
+        if keyword and keyword not in row.text:
+            continue
+        current = await _is_current_voice(session, row, profiles, providers)
+        if only_stale and current:
+            continue
+        profile = await voice_service.resolve_for_utterance(session, row, profiles[row.book_id])
         target = _safe(row.audio_path or "")
         items.append(
             {
                 "id": row.id,
-                "book_id": row.book_id,
-                "book_title": titles.get(row.book_id, ""),
+                "book_id": book_id,
+                "book_title": book_title,
                 "chapter_id": row.chapter_id,
                 "chapter_idx": chapter_idx,
                 "chapter_title": chapter_title,
                 "idx": row.idx,
-                "text": row.text[:60],
+                "text": row.text[:80],
                 "duration_ms": row.duration_ms or 0,
                 "bytes": _size(target) if target else row.audio_bytes,
                 "format": row.audio_format,
                 "voice_profile_id": row.voice_profile_id,
+                "voice_name": profile.name,
+                "current_voice": current,
                 "status": row.status,
             }
         )
-    return items
+    total = len(items)
+    start = max(0, offset)
+    return {"items": items[start : start + limit], "total": total}
 
 
 async def delete_images(session: AsyncSession, ids: list[int]) -> dict[str, int]:
@@ -206,6 +335,18 @@ async def delete_audio(session: AsyncSession, ids: list[int]) -> dict[str, int]:
         deleted += 1
     await session.commit()
     return {"deleted": deleted, "freed_bytes": freed}
+
+
+async def delete_chapter_audio(session: AsyncSession, chapter_id: int) -> dict[str, int]:
+    """删掉一章的全部已合成音频；句子回到待合成，下次播放重生成。"""
+    ids = list(
+        await session.scalars(
+            select(Utterance.id).where(
+                Utterance.chapter_id == chapter_id, Utterance.audio_path.is_not(None)
+            )
+        )
+    )
+    return await delete_audio(session, ids)
 
 
 async def _referenced(session: AsyncSession) -> tuple[set[str], set[str]]:

@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import paths
@@ -111,16 +111,25 @@ def _audio_stem(utterance: Utterance, signature: str) -> str:
     return f"{utterance.idx}-{signature}"
 
 
+def audio_is_current(utterance: Utterance, signature: str) -> bool:
+    """这句的音频是不是**当前音色**合成的。
+
+    只比文件名里的指纹，不碰磁盘——目录加粗、批量统计这类场景调用得很频繁，
+    每次都 stat 一遍文件会很慢。真实取音频时再用 `cached_audio_path` 验存在性。
+    """
+    if not utterance.audio_path:
+        return False
+    return Path(utterance.audio_path).stem == _audio_stem(utterance, signature)
+
+
 def cached_audio_path(utterance: Utterance, signature: str) -> Path | None:
     """这句在**当前音色指纹**下有可用音频才返回路径。
 
     `<idx>.mp3` 是旧实现留下的文件名，不知道是哪个音色合成的，一律视为失配。
     """
-    if not utterance.audio_path:
+    if not audio_is_current(utterance, signature):
         return None
-    path = paths.data_dir() / utterance.audio_path
-    if path.stem != _audio_stem(utterance, signature):
-        return None
+    path = paths.data_dir() / (utterance.audio_path or "")
     return path if path.exists() else None
 
 
@@ -201,6 +210,60 @@ async def ensure_audio(
     utterance.status = "ready"
     await session.commit()
     return target
+
+
+async def audio_stats_by_chapter(session: AsyncSession, book_id: int) -> dict[int, tuple[int, int]]:
+    """每章「当前音色已就绪句数 / 总句数」，供目录加粗与预生成判定。
+
+    只对**已经有音频文件**的句子算指纹，成本与预生成量成正比，不是与全书句数成正比。
+    """
+    totals = {
+        int(chapter_id): int(count)
+        for chapter_id, count in (
+            await session.execute(
+                select(Utterance.chapter_id, func.count())
+                .where(Utterance.book_id == book_id)
+                .group_by(Utterance.chapter_id)
+            )
+        ).all()
+    }
+    ready = {chapter_id: 0 for chapter_id in totals}
+    rows = await session.scalars(
+        select(Utterance).where(Utterance.book_id == book_id, Utterance.audio_path.is_not(None))
+    )
+    profiles = await voices.ensure_defaults(session, book_id)
+    providers: dict[int, object] = {}
+    for item in rows:
+        profile = await voices.resolve_for_utterance(session, item, profiles)
+        if voices.is_browser(profile):
+            continue
+        key = profile.provider_id or 0
+        if key not in providers:
+            providers[key] = await voices.provider_of(session, profile)
+        signature = voices.profile_signature(profile, providers[key])  # type: ignore[arg-type]
+        if audio_is_current(item, signature):
+            ready[item.chapter_id] = ready.get(item.chapter_id, 0) + 1
+    return {chapter_id: (ready[chapter_id], total) for chapter_id, total in totals.items()}
+
+
+async def chapter_needs_audio(session: AsyncSession, chapter: Chapter) -> bool:
+    """这一章在当前音色下还有没有句子缺音频（含旧音色留下的缓存）。"""
+    items = await list_utterances(session, chapter.id)
+    if not items:
+        return True  # 句子表还没建，预生成要先建表
+    profiles = await voices.ensure_defaults(session, chapter.book_id)
+    providers: dict[int, object] = {}
+    for item in items:
+        profile = await voices.resolve_for_utterance(session, item, profiles)
+        if voices.is_browser(profile):
+            continue
+        key = profile.provider_id or 0
+        if key not in providers:
+            providers[key] = await voices.provider_of(session, profile)
+        signature = voices.profile_signature(profile, providers[key])  # type: ignore[arg-type]
+        if not audio_is_current(item, signature):
+            return True
+    return False
 
 
 async def correct_utterance(

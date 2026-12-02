@@ -76,6 +76,8 @@ async def report(
 
     只写必要字段，不碰 status；进度只增不减，避免多个阶段来回跳。
     """
+    if job.status == "canceled":
+        return
     if progress is not None:
         job.progress = max(job.progress or 0, max(0, min(100, int(progress))))
     if stage is not None:
@@ -329,7 +331,13 @@ class JobQueue:
         if status == "done":
             values["progress"] = 100
         async with self._session_factory() as session:
-            await session.execute(update(TaskJob).where(TaskJob.id == job_id).values(**values))
+            # 已被用户取消的任务不能再被「完成」覆盖：取消是让人少花钱的，
+            # 覆盖回 done 会让任务中心显示成功、账单却已经花出去了。
+            await session.execute(
+                update(TaskJob)
+                .where(TaskJob.id == job_id, TaskJob.status != "canceled")
+                .values(**values)
+            )
             await session.commit()
 
     async def _fail(self, job: TaskJob, *, message: str, retryable: bool) -> None:
@@ -339,7 +347,7 @@ class JobQueue:
             async with self._session_factory() as session:
                 await session.execute(
                     update(TaskJob)
-                    .where(TaskJob.id == job.id)
+                    .where(TaskJob.id == job.id, TaskJob.status != "canceled")
                     .values(
                         status="queued",
                         error=message,

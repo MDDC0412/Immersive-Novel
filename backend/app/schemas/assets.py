@@ -60,7 +60,34 @@ class AudioAssetOut(BaseModel):
     bytes: int = 0
     format: str = "mp3"
     voice_profile_id: int | None = None
+    voice_name: str = ""
+    # 当前音色合成的音频才是 True；False = 换过音色，下次播放会重合成
+    current_voice: bool = False
     status: str = ""
+
+
+class AudioAssetListOut(BaseModel):
+    items: list[AudioAssetOut] = Field(default_factory=list)
+    total: int = 0
+
+
+class ImageAssetListOut(BaseModel):
+    items: list[ImageAssetOut] = Field(default_factory=list)
+    total: int = 0
+
+
+class AudioChapterGroupOut(BaseModel):
+    """产出物里「一本书的一章」的音频汇总：先看分组，再展开到句子。"""
+
+    book_id: int
+    book_title: str = ""
+    chapter_id: int
+    chapter_idx: int = 0
+    chapter_title: str = ""
+    sentences: int = 0
+    audio: int = 0
+    ready: int = 0
+    bytes: int = 0
 
 
 class OrphanOut(BaseModel):
@@ -77,6 +104,13 @@ class OrphanScanOut(BaseModel):
 
 class DeleteIdsIn(BaseModel):
     ids: list[int] = Field(default_factory=list)
+
+
+class DeleteAudioIn(BaseModel):
+    """删音频：按句子 id，或整章一次删（产出物按章管理时用后者）。"""
+
+    ids: list[int] = Field(default_factory=list)
+    chapter_id: int | None = None
 
 
 class DeletePathsIn(BaseModel):

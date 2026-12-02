@@ -10,7 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError, ErrorCode
 from app.db.models import Entity, Provider, Utterance, VoiceProfile
 from app.db.session import get_session
-from app.schemas.speech import ChapterSpeech, SpeechPrefetchIn, SpeechPrefetchOut, UtteranceOut
+from app.schemas.speech import (
+    ChapterSpeech,
+    ChapterSpeechStats,
+    SpeechPrefetchIn,
+    SpeechPrefetchOut,
+    UtteranceOut,
+)
 from app.schemas.voices import UtteranceUpdate
 from app.services import library
 from app.services.tts import prefetch as tts_prefetch
@@ -111,6 +117,19 @@ async def _wrap(
             for item in items
         ],
     )
+
+
+@router.get("/books/{book_id}/speech/stats", response_model=list[ChapterSpeechStats])
+async def speech_stats(
+    book_id: int, session: AsyncSession = Depends(get_session)
+) -> list[ChapterSpeechStats]:
+    """每章朗读就绪情况（当前音色已合成句数 / 总句数），目录用它加粗。"""
+    await library.get_book(session, book_id)
+    stats = await tts.audio_stats_by_chapter(session, book_id)
+    return [
+        ChapterSpeechStats(chapter_id=chapter_id, ready=ready, total=total)
+        for chapter_id, (ready, total) in sorted(stats.items())
+    ]
 
 
 @router.post("/books/{book_id}/chapters/{idx}/speech", response_model=ChapterSpeech)

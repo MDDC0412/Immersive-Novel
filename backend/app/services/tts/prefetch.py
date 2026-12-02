@@ -18,6 +18,7 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError, ErrorCode
@@ -125,6 +126,7 @@ async def prefetch(
     check_risk(plan, risk_ack)
 
     enqueued = 0
+    skipped = 0
     for chapter in plan.chapters:
         if chapter.idx == plan.current_idx:
             priority = 0
@@ -132,18 +134,34 @@ async def prefetch(
             priority = 1
         else:
             priority = 2
-        await queue.enqueue(
+        job = await queue.enqueue(
             session,
             KIND_TTS,
             book_id=book_id,
             ref_id=chapter.id,
             priority=priority,
         )
+        if job.status == "done":
+            # 队列的幂等会把「同 kind + ref_id 已完成」直接返回，不会重新跑。
+            # 但换过音色 / 改过语速以后，这一章的旧音频已经不作数了，必须重新排队。
+            if await tts_service.chapter_needs_audio(session, chapter):
+                job = await queue.enqueue(
+                    session,
+                    KIND_TTS,
+                    book_id=book_id,
+                    ref_id=chapter.id,
+                    priority=priority,
+                    force=True,
+                )
+            else:
+                skipped += 1
+                continue
         enqueued += 1
 
-    logger.info("预生成 TTS：书 %s 入队 %d 章", book_id, enqueued)
+    logger.info("预生成 TTS：书 %s 入队 %d 章，跳过 %d 章", book_id, enqueued, skipped)
     return {
         "enqueued": enqueued,
+        "skipped": skipped,
         "chapters": len(plan.chapters),
         "chars": plan.chars,
         "chapter_idxs": [chapter.idx for chapter in plan.chapters],
@@ -175,6 +193,13 @@ async def handle_tts(session: AsyncSession, job: TaskJob) -> None:
     first_error: AppError | None = None
     profiles = await voices.ensure_defaults(session, chapter.book_id)
     for position, item in enumerate(items, start=1):
+        # 用户点「取消」时正在跑的 handler 不会被打断，只能协作式检查：
+        # 每句都重新读一次状态，取消后就别再继续花钱了。
+        if sa_inspect(job).persistent:
+            await session.refresh(job)
+            if job.status == "canceled":
+                logger.info("朗读预生成任务 %s 已取消，停在 %d/%d 句", job.id, position - 1, total)
+                return
         profile = await voices.resolve_for_utterance(session, item, profiles)
         if voices.is_browser(profile):
             # 浏览器音色不需要落盘，播放时由前端本机朗读

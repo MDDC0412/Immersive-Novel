@@ -158,6 +158,31 @@ def test_changing_voice_makes_cached_audio_stale(client, monkeypatch):
     assert calls == [edge.DEFAULT_VOICE, "zh-CN-XiaoxiaoNeural"]
 
 
+def test_speech_stats_reports_ready_sentences(client, monkeypatch):
+    """目录加粗靠它：ready 必须是「当前音色已合成」，不是「有文件」。"""
+
+    async def fake_synth(text: str, voice: str = "", rate: str = "+0%"):
+        return b"ID3-fake-mp3", 1234
+
+    monkeypatch.setattr(edge, "available", lambda: True)
+    monkeypatch.setattr(edge, "synthesize", fake_synth)
+
+    book_id = _upload(client, "stats")
+    chapter_id = client.get(f"/api/books/{book_id}/chapters/0").json()["id"]
+    first = client.post(f"/api/books/{book_id}/chapters/0/speech").json()["utterances"][0]
+
+    before = client.get(f"/api/books/{book_id}/speech/stats").json()
+    row = next(item for item in before if item["chapter_id"] == chapter_id)
+    assert row["total"] >= 1
+    assert row["ready"] == 0
+
+    assert client.get(first["audio_url"]).status_code == 200
+
+    after = client.get(f"/api/books/{book_id}/speech/stats").json()
+    row = next(item for item in after if item["chapter_id"] == chapter_id)
+    assert row["ready"] == 1
+
+
 def test_audio_without_tts_returns_503(client, monkeypatch):
     monkeypatch.setattr(edge, "available", lambda: False)
     book_id = _upload(client, "notts")

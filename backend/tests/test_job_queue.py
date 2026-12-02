@@ -47,6 +47,26 @@ def test_registry_lists_kinds():
     assert "unit-kind-a" in registered_kinds()
 
 
+async def test_finish_does_not_overwrite_canceled_job():
+    """用户取消的跑动任务，结尾不能被「完成」覆盖成 done（否则界面显示成功、钱已经花了）。"""
+    await init_db()
+    register("unit-cancel", _noop)  # type: ignore[arg-type]
+    queue = JobQueue(SessionLocal)
+    async with SessionLocal() as session:
+        job = await queue.enqueue(session, "unit-cancel", priority=2)
+        job.status = "canceled"
+        job.stage = "canceled"
+        await session.commit()
+        job_id = job.id
+
+    await queue._finish(job_id, status="done")
+
+    async with SessionLocal() as session:
+        refreshed = await session.get(TaskJob, job_id)
+    assert refreshed is not None
+    assert refreshed.status == "canceled"
+
+
 async def _noop(session, job) -> None:
     del session, job
 

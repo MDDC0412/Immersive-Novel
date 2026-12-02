@@ -23,6 +23,7 @@ from app.db.models import (
 )
 from app.db.session import SessionLocal, init_db
 from app.services import assets
+from app.services.tts import voices as voice_service
 
 
 @pytest.fixture(autouse=True)
@@ -239,6 +240,66 @@ async def test_overview_counts_referenced_assets():
     row = next(item for item in body["books"] if item["book_id"] == book.id)
     assert row["images"] == 1
     assert row["audio"] == 1
+
+
+async def test_audio_summary_and_list_mark_current_voice():
+    """产出物按章分组；`current_voice` 要按音色指纹判断，不能只看有没有文件。"""
+    async with SessionLocal() as session:
+        book = await _book(session)
+        chapter = Chapter(book_id=book.id, idx=0, title="第一章")
+        session.add(chapter)
+        await session.commit()
+        await session.refresh(chapter)
+
+        narrator = (await voice_service.ensure_defaults(session, book.id))[0]
+        signature = voice_service.profile_signature(narrator, None)
+        current = _write(f"audio/{book.id}/{chapter.id}/0-{signature}.wav", b"a" * 100)
+        stale = _write(f"audio/{book.id}/{chapter.id}/1.mp3", b"b" * 50)
+        session.add(
+            Utterance(
+                book_id=book.id,
+                chapter_id=chapter.id,
+                seg_idx=0,
+                idx=0,
+                text="新音色。",
+                audio_path=current,
+                audio_format="wav",
+                duration_ms=1000,
+            )
+        )
+        session.add(
+            Utterance(
+                book_id=book.id,
+                chapter_id=chapter.id,
+                seg_idx=0,
+                idx=1,
+                text="旧音色。",
+                audio_path=stale,
+                audio_format="mp3",
+                duration_ms=900,
+            )
+        )
+        await session.commit()
+
+        summary = await assets.audio_summary(session)
+        grouped = await assets.list_audio(session, chapter_id=chapter.id)
+        stale_only = await assets.list_audio(session, chapter_id=chapter.id, only_stale=True)
+        removed = await assets.delete_chapter_audio(session, chapter.id)
+        left = await assets.list_audio(session, chapter_id=chapter.id)
+
+    row = next(item for item in summary if item["chapter_id"] == chapter.id)
+    assert row["audio"] == 2
+    assert row["ready"] == 1
+    assert row["sentences"] == 2
+    assert grouped["total"] == 2
+    assert {item["idx"]: item["current_voice"] for item in grouped["items"]} == {
+        0: True,
+        1: False,
+    }
+    assert stale_only["total"] == 1
+    assert stale_only["items"][0]["idx"] == 1
+    assert removed["deleted"] == 2
+    assert left["total"] == 0
 
 
 async def test_assets_api_roundtrip():

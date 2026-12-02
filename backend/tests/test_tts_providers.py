@@ -280,6 +280,17 @@ async def test_dashscope_clone_returns_deploying(monkeypatch):
     assert result.voice_id.startswith("qwen-audio")
 
 
+def test_dashscope_root_strips_full_endpoint():
+    spec = ProviderSpec(
+        kind="tts",
+        protocol="dashscope",
+        base_url="https://unit.example/api/v1/services/audio/tts/SpeechSynthesizer",
+        api_key="k",
+        model="m",
+    )
+    assert tts._dashscope_root(spec) == "https://unit.example/api/v1"
+
+
 async def test_dashscope_design_returns_voice_and_preview(monkeypatch):
     audio = _wav()
     seen: dict = {}

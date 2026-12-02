@@ -230,7 +230,7 @@ async def _dashscope(
     payload = await request_json(
         replace(spec, timeout=TTS_TIMEOUT),
         "POST",
-        f"{spec.root}/services/aigc/multimodal-generation/generation",
+        f"{_dashscope_root(spec)}/services/aigc/multimodal-generation/generation",
         json={
             "model": model,
             "input": {
@@ -533,6 +533,21 @@ def supports_design(spec: ProviderSpec) -> bool:
     return spec.protocol in ("dashscope", "minimax")
 
 
+def _dashscope_root(spec: ProviderSpec) -> str:
+    """用户常把 Base URL 填成完整的 SpeechSynthesizer/customization 地址。
+
+    DashScope 的接口都在 `.../api/v1/services/...` 下；这里统一裁到 `/api/v1`，
+    避免再拼一次 `/services/...` 变成双路径。
+    """
+    base = spec.root
+    marker = "/api/v1"
+    if marker in base:
+        base = base.split(marker, 1)[0] + marker
+    elif "/services/" in base:
+        base = base.split("/services/", 1)[0]
+    return base.rstrip("/")
+
+
 def _sanitize_prefix(name: str) -> str:
     """千问的 prefix 只允许数字与字母，≤10 个字符。"""
     cleaned = re.sub(r"[^0-9a-zA-Z]", "", name or "")
@@ -551,7 +566,7 @@ async def _dashscope_design(
     payload = await request_json(
         replace(spec, timeout=TTS_TIMEOUT),
         "POST",
-        f"{spec.root}/services/audio/tts/customization",
+        f"{_dashscope_root(spec)}/services/audio/tts/customization",
         json={
             "model": "voice-enrollment",
             "input": {
@@ -707,7 +722,7 @@ async def _dashscope_clone(
     payload = await request_json(
         replace(spec, timeout=TTS_TIMEOUT),
         "POST",
-        f"{spec.root}/services/audio/tts/customization",
+        f"{_dashscope_root(spec)}/services/audio/tts/customization",
         json={
             "model": "voice-enrollment",
             "input": {
@@ -827,7 +842,7 @@ async def clone_status(
     payload = await request_json(
         replace(spec, timeout=TTS_TIMEOUT),
         "POST",
-        f"{spec.root}/services/audio/tts/customization",
+        f"{_dashscope_root(spec)}/services/audio/tts/customization",
         json={
             "model": "voice-enrollment",
             "input": {"action": "query_voice", "voice_id": voice_id},

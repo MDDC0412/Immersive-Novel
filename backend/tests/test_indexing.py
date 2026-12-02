@@ -9,7 +9,15 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 
-from app.db.models import Book, Chapter, Chunk, Segment, TaskJob
+from app.db.models import (
+    Book,
+    Chapter,
+    ChapterSummary,
+    Chunk,
+    ChunkVector,
+    Segment,
+    TaskJob,
+)
 from app.db.session import SessionLocal, init_db
 from app.main import app
 from app.services.indexing import indexer
@@ -125,6 +133,7 @@ async def test_enqueue_book_index_respects_with_summary_false():
     register(indexer.KIND_EMBED, indexer.handle_embed)
     register(indexer.KIND_SUMMARY, indexer.handle_summary)
     register(indexer.KIND_BOOK_SUMMARY, indexer.handle_book_summary)
+    register(indexer.KIND_BM25, indexer.handle_bm25)
 
     async with SessionLocal() as session:
         await session.execute(delete(TaskJob))
@@ -140,6 +149,81 @@ async def test_enqueue_book_index_respects_with_summary_false():
 
         again = await indexer.enqueue_book_index(session, queue, book_id, with_summary=False)
         assert all(item.id in {job.id for job in jobs} for item in again), "重复入队应幂等"
+
+
+async def test_reindex_skips_existing_chunks_and_summary(monkeypatch):
+    """默认只补缺失：已有块 / 摘要的章不再排任务，避免重复向量化与重复 LLM 调用。"""
+    await init_db()
+    register(indexer.KIND_CHUNK, indexer.handle_chunk)
+    register(indexer.KIND_EMBED, indexer.handle_embed)
+    register(indexer.KIND_SUMMARY, indexer.handle_summary)
+    register(indexer.KIND_BOOK_SUMMARY, indexer.handle_book_summary)
+    register(indexer.KIND_BM25, indexer.handle_bm25)
+
+    async with SessionLocal() as session:
+        await session.execute(delete(TaskJob))
+        await session.commit()
+        book_id, chapter_ids = await _book_with_chapters(session, "跳过书")
+        chapter_id = chapter_ids[0]
+
+        await indexer.handle_chunk(
+            session,
+            TaskJob(kind="chunk", book_id=book_id, ref_id=chapter_id, status="running"),
+        )
+        session.add(
+            ChapterSummary(chapter_id=chapter_id, book_id=book_id, summary="已经写过的摘要")
+        )
+        await session.commit()
+
+        queue = JobQueue(SessionLocal)
+        stats: dict[str, int] = {}
+        jobs = await indexer.enqueue_book_index(
+            session,
+            queue,
+            book_id,
+            chapter_from=0,
+            chapter_to=0,
+            with_summary=True,
+            stats=stats,
+        )
+        kinds = {job.kind for job in jobs}
+        assert indexer.KIND_CHUNK not in kinds, "已有块就不该重新分块（会级联删向量）"
+        assert indexer.KIND_SUMMARY not in kinds, "已有摘要就不该再调 LLM"
+        assert indexer.KIND_EMBED in kinds, "有块没向量时仍要补向量"
+
+        # 向量补齐以后，这一章就彻底没事可做了
+        chunks = list(await session.scalars(select(Chunk).where(Chunk.chapter_id == chapter_id)))
+        for chunk in chunks:
+            session.add(ChunkVector(chunk_id=chunk.id, dim=2, vec=b"\x00" * 8, norm=0.0))
+        await session.commit()
+
+        stats = {}
+        jobs = await indexer.enqueue_book_index(
+            session,
+            queue,
+            book_id,
+            chapter_from=0,
+            chapter_to=0,
+            with_summary=False,
+            stats=stats,
+        )
+        assert jobs == []
+        assert stats["skipped_chapters"] == 1
+
+
+async def test_summary_handler_skips_existing(monkeypatch):
+    """已有摘要时不调模型：任务详情里明确写「跳过」，记账里不该多一条。"""
+    await init_db()
+    async with SessionLocal() as session:
+        book_id, chapter_ids = await _book_with_chapters(session, "摘要跳过书")
+        chapter_id = chapter_ids[0]
+        session.add(ChapterSummary(chapter_id=chapter_id, book_id=book_id, summary="老摘要"))
+        await session.commit()
+
+        job = TaskJob(kind="summary", book_id=book_id, ref_id=chapter_id, status="running")
+        await indexer.handle_summary(session, job)
+        assert job.stage == "skip"
+        assert "跳过" in job.detail
 
 
 def test_index_endpoints(client):

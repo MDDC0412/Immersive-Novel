@@ -43,6 +43,7 @@ async def enqueue_index(
     所以连点两次不会把额度烧两倍。
     """
     queue = get_queue(request)
+    stats: dict[str, int] = {}
     jobs = await indexer.enqueue_book_index(
         session,
         queue,
@@ -51,9 +52,15 @@ async def enqueue_index(
         chapter_to=payload.chapter_to,
         with_summary=payload.with_summary,
         reasoning=payload.reasoning,
+        force=payload.force,
+        stats=stats,
     )
     counts = Counter(job.kind for job in jobs)
-    return IndexEnqueued(enqueued=len(jobs), by_kind=dict(counts))
+    return IndexEnqueued(
+        enqueued=len(jobs),
+        by_kind=dict(counts),
+        skipped=stats.get("skipped_chapters", 0),
+    )
 
 
 @router.get("/{book_id}/index/status", response_model=IndexStatusOut)

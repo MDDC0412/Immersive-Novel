@@ -73,6 +73,15 @@ def _reasoning_of(job: TaskJob) -> ReasoningLevel:
     return value if value in _REASONING_LEVELS else "disabled"  # type: ignore[return-value]
 
 
+def _force_of(job: TaskJob) -> bool:
+    """任务是否被要求「重做已完成的工作」。默认 False = 已完成就跳过，别重复计费。"""
+    try:
+        payload = json.loads(job.payload_json or "{}")
+    except json.JSONDecodeError:
+        return False
+    return bool(isinstance(payload, dict) and payload.get("force"))
+
+
 # 等前置任务跑完的上限：并发起来之后，后置任务可能先被调度
 _WAIT_SECONDS = 5
 _WAIT_ROUNDS = 60  # 最多等 5 分钟
@@ -138,13 +147,32 @@ def _split_chapter_cpu(
 # 分块
 # --------------------------------------------------------------------------- #
 async def handle_chunk(session: AsyncSession, job: TaskJob) -> None:
-    """把一章切成块。幂等：重跑会先删掉该章旧块（向量由外键级联一起清掉）。"""
+    """把一章切成块。幂等：重跑会先删掉该章旧块（向量由外键级联一起清掉）。
+
+    默认「已有块就跳过」：重新分块会级联删掉向量，等于把已经花过钱的向量化
+    再来一遍。只有任务显式要求 `force`（用户勾了「重做已完成的部分」）才重切。
+    """
     chapter = await session.get(Chapter, job.ref_id or 0)
     if chapter is None:
         raise AppError(ErrorCode.NOT_FOUND, "要分块的那一章不存在。", status_code=404)
     book = await session.get(Book, chapter.book_id)
     if book is None:
         raise AppError(ErrorCode.NOT_FOUND, "这一章所属的书不存在。", status_code=404)
+
+    if not _force_of(job):
+        existing = int(
+            await session.scalar(select(func.count(Chunk.id)).where(Chunk.chapter_id == chapter.id))
+            or 0
+        )
+        if existing:
+            await report(
+                session,
+                job,
+                progress=100,
+                stage="skip",
+                detail=f"第 {chapter.idx + 1} 章已有 {existing} 块，跳过（不重复计费）",
+            )
+            return
 
     segments = list(
         await session.scalars(
@@ -311,13 +339,27 @@ async def handle_bm25(session: AsyncSession, job: TaskJob) -> None:
 # 章节摘要
 # --------------------------------------------------------------------------- #
 async def handle_summary(session: AsyncSession, job: TaskJob) -> None:
-    """一章一次 LLM 调用，产出摘要 + 人物/别名 + 场景。"""
+    """一章一次 LLM 调用，产出摘要 + 人物/别名 + 场景。
+
+    默认「已有摘要就跳过」：一次摘要就是一次 LLM 调用，重跑等于重复计费。
+    只有用户显式勾了「重做已完成的部分」（任务 payload `force`）才重写。
+    """
     chapter = await session.get(Chapter, job.ref_id or 0)
     if chapter is None:
         raise AppError(ErrorCode.NOT_FOUND, "要摘要的那一章不存在。", status_code=404)
     book = await session.get(Book, chapter.book_id)
     if book is None:
         raise AppError(ErrorCode.NOT_FOUND, "这一章所属的书不存在。", status_code=404)
+
+    if not _force_of(job) and await session.get(ChapterSummary, chapter.id) is not None:
+        await report(
+            session,
+            job,
+            progress=100,
+            stage="skip",
+            detail=f"第 {chapter.idx + 1} 章已有摘要，跳过（不重复计费）",
+        )
+        return
 
     provider = await provider_service.default_provider(session, "llm")
     spec = provider_service.to_spec(provider) if provider is not None else None
@@ -468,6 +510,16 @@ async def handle_book_summary(session: AsyncSession, job: TaskJob) -> None:
     if book is None:
         raise AppError(ErrorCode.NOT_FOUND, "要写梗概的那本书不存在。", status_code=404)
 
+    if book.book_summary and not _force_of(job):
+        await report(
+            session,
+            job,
+            progress=100,
+            stage="skip",
+            detail="已有全书梗概，跳过（不重复计费）",
+        )
+        return
+
     provider = await provider_service.default_provider(session, "llm")
     spec = provider_service.to_spec(provider) if provider is not None else None
     if spec is None:
@@ -554,6 +606,42 @@ def install() -> None:
     register(KIND_BOOK_SUMMARY, handle_book_summary)
 
 
+async def _enqueue_if_needed(
+    session: AsyncSession,
+    queue: JobQueue,
+    kind: str,
+    *,
+    book_id: int,
+    ref_id: int,
+    priority: int,
+    payload_json: str,
+    wanted: bool,
+) -> TaskJob | None:
+    """需要做才入队；已有排队/运行中的任务就复用，不重复排。
+
+    `wanted=False` 表示「这件事已经做完了」——直接返回 None，不再建任务。
+    `wanted=True` 但队列里躺着一条 `done`（任务历史被清理过、内容却还没做），
+    要 `force` 建一条新的，否则幂等会把它当成功挡回去，界面显示做完了、活却没干。
+    """
+    if not wanted:
+        return None
+    job = await queue.enqueue(
+        session, kind, book_id=book_id, ref_id=ref_id, priority=priority, payload_json=payload_json
+    )
+    if job.status in ("queued", "running"):
+        return job
+    # done 但活还没干完、或者上次失败了：重排一条新的
+    return await queue.enqueue(
+        session,
+        kind,
+        book_id=book_id,
+        ref_id=ref_id,
+        priority=priority,
+        payload_json=payload_json,
+        force=True,
+    )
+
+
 async def enqueue_book_index(
     session: AsyncSession,
     queue: JobQueue,
@@ -563,8 +651,14 @@ async def enqueue_book_index(
     chapter_to: int | None = None,
     with_summary: bool | None = None,
     reasoning: ReasoningLevel = "disabled",
+    force: bool = False,
+    stats: dict[str, int] | None = None,
 ) -> list[TaskJob]:
-    """为一段章节范围排入 分块 → 向量化 →（可选）摘要，最后排全书梗概。"""
+    """为一段章节范围排入 分块 → 向量化 →（可选）摘要，最后排全书梗概。
+
+    `force=False`（默认）只补缺失：已有分块/摘要的章不重做，**不重复烧钱**；
+    `force=True` 才全部重做（重新分块会级联删向量，于是重新向量化、重新摘要）。
+    """
     book = await session.get(Book, book_id)
     if book is None:
         raise AppError(ErrorCode.NOT_FOUND, "这本书不存在。", status_code=404)
@@ -572,7 +666,9 @@ async def enqueue_book_index(
     if with_summary is None:
         with_summary = (await provider_service.default_spec(session, "llm")) is not None
 
-    payload_json = json.dumps({"reasoning": reasoning}, ensure_ascii=False)
+    payload_json = json.dumps({"reasoning": reasoning, "force": force}, ensure_ascii=False)
+    counters = stats if stats is not None else {}
+    counters.setdefault("skipped_chapters", 0)
 
     statement = (
         select(Chapter.id, Chapter.idx).where(Chapter.book_id == book_id).order_by(Chapter.idx)
@@ -582,6 +678,18 @@ async def enqueue_book_index(
         statement = statement.where(Chapter.idx <= chapter_to)
     chapter_rows = (await session.execute(statement)).all()
 
+    have_chunks = {
+        int(chapter_id)
+        for chapter_id in await session.scalars(
+            select(Chunk.chapter_id).where(Chunk.book_id == book_id).distinct()
+        )
+    }
+    have_summary = {
+        int(chapter_id)
+        for chapter_id in await session.scalars(
+            select(ChapterSummary.chapter_id).where(ChapterSummary.book_id == book_id)
+        )
+    }
     # 哪些章还有「没有向量的块」——判断标准是活干完没有，不是任务跑过没有
     needs_embed = {
         int(chapter_id)
@@ -597,52 +705,76 @@ async def enqueue_book_index(
 
     jobs: list[TaskJob] = []
     for chapter_id, idx in chapter_rows:
+        chapter_id = int(chapter_id)
+        del idx
         # 指定了范围就是「用户现在要读的那几章」，给最高优先级
         priority = 0 if chapter_to is not None else 2
-        del idx
-        jobs.append(
-            await queue.enqueue(
-                session, KIND_CHUNK, book_id=book_id, ref_id=int(chapter_id), priority=priority
-            )
+        chunk_will_run = force or chapter_id not in have_chunks
+        chapter_jobs: list[TaskJob] = []
+
+        job = await _enqueue_if_needed(
+            session,
+            queue,
+            KIND_CHUNK,
+            book_id=book_id,
+            ref_id=chapter_id,
+            priority=priority,
+            payload_json=payload_json,
+            wanted=chunk_will_run,
         )
-        jobs.append(
-            await queue.enqueue(
-                session,
-                KIND_EMBED,
-                book_id=book_id,
-                ref_id=int(chapter_id),
-                priority=priority,
-                # 有缺口的章强制重排：上个向量化任务可能因为「当时还没分块」而空跑
-                force=int(chapter_id) in needs_embed,
-            )
+        if job is not None:
+            chapter_jobs.append(job)
+
+        job = await _enqueue_if_needed(
+            session,
+            queue,
+            KIND_EMBED,
+            book_id=book_id,
+            ref_id=chapter_id,
+            priority=priority,
+            payload_json=payload_json,
+            wanted=force or chunk_will_run or chapter_id in needs_embed,
         )
+        if job is not None:
+            chapter_jobs.append(job)
+
         if with_summary:
-            jobs.append(
-                await queue.enqueue(
-                    session,
-                    KIND_SUMMARY,
-                    book_id=book_id,
-                    ref_id=int(chapter_id),
-                    priority=priority,
-                    payload_json=payload_json,
-                )
-            )
-
-    if with_summary and not book.book_summary:
-        jobs.append(
-            await queue.enqueue(
+            job = await _enqueue_if_needed(
                 session,
-                KIND_BOOK_SUMMARY,
+                queue,
+                KIND_SUMMARY,
                 book_id=book_id,
-                ref_id=book_id,
+                ref_id=chapter_id,
+                priority=priority,
                 payload_json=payload_json,
+                wanted=force or chapter_id not in have_summary,
             )
-        )
+            if job is not None:
+                chapter_jobs.append(job)
 
-    # 关键词倒排：只要这次动过分块，就必须重建（否则 BM25 会缺块）
-    jobs.append(
-        await queue.enqueue(session, KIND_BM25, book_id=book_id, ref_id=book_id, priority=2)
-    )
+        jobs.extend(chapter_jobs)
+        if not chapter_jobs:
+            counters["skipped_chapters"] += 1
+
+    if with_summary:
+        job = await _enqueue_if_needed(
+            session,
+            queue,
+            KIND_BOOK_SUMMARY,
+            book_id=book_id,
+            ref_id=book_id,
+            priority=2,
+            payload_json=payload_json,
+            wanted=force or not book.book_summary,
+        )
+        if job is not None:
+            jobs.append(job)
+
+    # 关键词倒排是本地计算（零额度），但只有这次动过分块才必须重建
+    if force or any(job.kind == KIND_CHUNK for job in jobs):
+        jobs.append(
+            await queue.enqueue(session, KIND_BM25, book_id=book_id, ref_id=book_id, priority=2)
+        )
     return jobs
 
 

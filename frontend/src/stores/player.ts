@@ -54,6 +54,12 @@ export const usePlayerStore = defineStore("player", {
      * 这是一道**硬闸**：任何路径想直接拿云端音频，先过它。
      */
     cloudAllowed: false,
+    /**
+     * 播放档位：voice = 用句子表里的音频；browser = 本机朗读。
+     * 浏览器 ↔ 音色之间切换**只改这个标记**，不重载句子表——
+     * 重载请求一旦被并发顶掉，就会出现「切了不生效、刷新才好」。
+     */
+    playbackMode: "voice" as "voice" | "browser",
   }),
 
   getters: {
@@ -111,6 +117,12 @@ export const usePlayerStore = defineStore("player", {
         }
         this.speech = speech;
         this.speechEngine = engine;
+        // 一句都没合成又没授权时，实际就是浏览器在发声——档位也要如实显示成浏览器，
+        // 否则下拉停在「音色名」上，用户再点它不会触发 change，看起来就是「切了没反应」。
+        const anyReady = speech.utterances.some((u) => u.ready);
+        this.playbackMode = engine === "browser" || (engine === "auto" && !anyReady)
+          ? "browser"
+          : "voice";
       } catch (err) {
         if (!loadLatest.isLatest(token)) return;
         this.error = err instanceof Error ? err.message : "朗读加载失败";
@@ -140,6 +152,7 @@ export const usePlayerStore = defineStore("player", {
           pending_chars: 0,
         };
         this.speechEngine = "browser";
+        this.playbackMode = "browser";
       } finally {
         // 只有仍是最新的那次请求才允许动 loading：
         // 被顶掉的一方复位会把最新请求的加载态提前抹掉。
@@ -237,7 +250,11 @@ export const usePlayerStore = defineStore("player", {
       // 浏览器本机音色的句子走 speechSynthesis；服务端音色走按需合成地址。
       // 旧逻辑只看 chapter 级 mode，会把「浏览器音色」也送去 /audio（必然 400）。
       // 章节整体就是浏览器档位时一刀切，避免个别句子带着旧的 provider 标记混进来。
-      if (this.speechEngine === "browser" || this.current.engine === "browser") {
+      if (
+        this.playbackMode === "browser" ||
+        this.speechEngine === "browser" ||
+        this.current.engine === "browser"
+      ) {
         this.speakBrowser();
       } else if (this.mode === "edge" && this.current.id > 0) {
         void this.playAudio();
@@ -307,13 +324,18 @@ export const usePlayerStore = defineStore("player", {
       this.cloudAllowed = true;
     },
 
+    /** 切播放档位（浏览器 ↔ 音色）：不改句子表，立刻生效。 */
+    setPlaybackMode(mode: "voice" | "browser") {
+      this.playbackMode = mode;
+    },
+
     async playAudio() {
       const item = this.current;
       if (!item) return;
       const cached = audioCache.get(item.id) ?? null;
-      // 硬闸：云端档位没拿到许可时，绝不请求 /audio（那会真的计费）。
-      // 已在缓存里的音频不受影响——那笔钱早就花过了。
-      if (!cached && this.speechEngine !== "edge" && !this.cloudAllowed) {
+      // 硬闸：这句还没合成、档位又是会计费的云端时，必须已经拿到授权。
+      // 已就绪（`ready`）的句子只是取缓存文件，不会再产生调用，放行。
+      if (!cached && !item.ready && this.speechEngine !== "edge" && !this.cloudAllowed) {
         this.speakBrowser();
         return;
       }

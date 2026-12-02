@@ -98,17 +98,22 @@ const totalChapters = computed(() => chapters.value.length);
 const canPrev = computed(() => (current.value?.idx ?? 0) > 0);
 const canNext = computed(() => (current.value?.idx ?? 0) < totalChapters.value - 1);
 /**
- * 播放条上显示「这句到底谁在发声」。
+ * 播放条上显示「这句**实际**会怎么发声」。
  *
- * 不能用 chapter 级 `player.mode`：它只代表「服务端能不能出声」（装了 edge-tts 就是
- * edge），之前直接拿它当引擎名，于是切到云端音色后角标还写着 Edge-TTS。
+ * 不能只读句子表里配置的引擎：那句还没合成时，实际会退到浏览器朗读，
+ * 标签却还写着「云端 TTS · 名称」，就会和右边的档位下拉自相矛盾。
  */
 const modeLabel = computed(() => {
   const item = player.current;
   if (!item) return player.mode === "edge" ? "服务端朗读" : "浏览器朗读";
   const name = item.voice_name ? ` · ${item.voice_name}` : "";
-  if (item.engine === "browser") return `浏览器朗读${name}`;
-  return `${item.engine === "provider" ? "云端 TTS" : "Edge-TTS"}${name}`;
+  if (player.playbackMode === "browser" || item.engine === "browser") return `浏览器朗读${name}`;
+  const serverLabel = item.engine === "provider" ? `云端 TTS${name}` : "Edge-TTS";
+  // 已有音频：就是它；没有音频：按闸门实际会走的路径说
+  if (item.ready) return serverLabel;
+  if (player.speechEngine === "edge") return "Edge-TTS";
+  if (player.cloudAllowed) return serverLabel;
+  return "浏览器朗读";
 });
 
 /** 章节加载的竞态：连点目录 / 自动连播赶上手动跳转时，先发的请求可能后到。 */
@@ -117,13 +122,7 @@ const chapterLatest = useLatest();
 /** 已离开阅读器：卸载后启动的章节请求直接放弃，别再驱动全局播放器。 */
 let leaving = false;
 
-/** 策略 → 请求用的引擎；ask/inherit 先按原样加载，播放前再由闸门询问。 */
-function engineFromPolicy(): SpeechEngine {
-  const policy = ttsPolicy.value;
-  if (policy === "browser" || policy === "edge" || policy === "cloud") return policy;
-  return "auto";
-}
-
+/** 朗读方式的默认档见 `defaultEngine()`（定义在后，函数声明会提升）。 */
 async function loadChapter(
   idx: number,
   options: { reset?: boolean; save?: boolean; engine?: SpeechEngine } = {},
@@ -131,7 +130,7 @@ async function loadChapter(
   if (leaving) return false;
   // 一次加载就用对引擎：先按 auto 拉一遍云端句子表、再重载成免费档，
   // 中间那个窗口正是「浏览器音起头、两句后转云端」的来源。
-  const engine: SpeechEngine = options.engine ?? engineFromPolicy();
+  const engine: SpeechEngine = options.engine ?? defaultEngine();
   const token = chapterLatest.begin();
   loading.value = true;
   window.clearTimeout(reportTimer);
@@ -147,6 +146,8 @@ async function loadChapter(
     window.scrollTo({ top: 0, behavior: "smooth" });
     // 句子表在建表后即可播放；音频按需合成
     await player.load(props.bookId, idx, detail.segments, { ...options, engine });
+    // 设置里明确选了「云端」：视为已授权，缺的句子直接按需合成
+    if (engine === "cloud") player.allowCloud();
     if (!chapterLatest.isLatest(token)) return false;
     // 打开章节不一定等于「读到」：首次恢复进度、引用跳转都不写，
     // 只有用户明确翻章/目录跳转时才上报（save 默认 true）。
@@ -503,8 +504,7 @@ watch(
     if (!autoNext.value || !canNext.value || !current.value) return;
     // 被手动跳转顶掉时不做后续播放，否则会把刚播完的旧章重新开起来
     const landed = await loadChapter(current.value.idx + 1, { reset: true });
-    // 自动连播也要过一遍策略闸门，否则会绕过确认继续烧云端额度
-    if (landed && (await ensurePlaybackAllowed())) player.play();
+    if (landed) player.play();
   },
 );
 
@@ -514,17 +514,12 @@ function toggleAutoNext() {
 }
 
 // --------------------------------------------------------------------------- //
-// 朗读策略：本章还有句子没预生成时，先问一句再决定「降级」还是「继续云端」
+// 朗读方式：播放条里直接切（音色名 / Edge-TTS / 浏览器朗读），不弹窗、不锁死整章
 // --------------------------------------------------------------------------- //
-/** 本书的朗读策略：书级覆盖优先，否则跟随全局设置。 */
+/** 本书的默认策略（书级覆盖 > 全局），只决定「缺音频时默认补哪个免费档」。 */
 const ttsPolicy = ref<TtsPolicy>("ask");
-const policyOpen = ref(false);
-const policyChoice = ref<"browser" | "edge" | "cloud">("browser");
-const policyPending = ref({ count: 0, chars: 0 });
-const policyRemember = ref(true);
-let resolvePolicy: ((value: "browser" | "edge" | "cloud" | null) => void) | null = null;
 
-/** 策略归一化：读不到 / 认不出的一律当「每次询问」，绝不让未知值落到「云端照播」。 */
+/** 归一化：认不出的值一律当「没设置」，交给下面的安全默认。 */
 function normalizePolicy(value: unknown): TtsPolicy {
   return value === "browser" || value === "edge" || value === "cloud" || value === "ask"
     ? value
@@ -535,84 +530,74 @@ async function loadTtsPolicy() {
   try {
     const settings = await settingsApi.get();
     const override = book.value?.tts_policy as TtsPolicy | null | undefined;
-    // 书级覆盖优先；没有覆盖就用全局；全局也没有（旧后端 / 字段缺失）就 ask
     ttsPolicy.value = override ?? normalizePolicy(settings.tts_playback_policy);
   } catch {
     ttsPolicy.value = "ask";
   }
 }
 
-// 书加载完（含换书）再解析策略：书级覆盖优先于全局默认
 watch(book, () => void loadTtsPolicy(), { immediate: true });
 
-function askPlaybackPolicy(pending: { count: number; chars: number }) {
-  policyPending.value = pending;
-  // 默认落在唯一不花钱的选项上：回车/误点都不会造成消费
-  policyChoice.value = "browser";
-  policyRemember.value = true;
-  policyOpen.value = true;
-  return new Promise<"browser" | "edge" | "cloud" | null>((resolve) => {
-    resolvePolicy = resolve;
-  });
+/**
+ * 新章节默认用哪个档：
+ * - 设置成 Edge → 整章走免费 Edge
+ * - 设置成云端 → 允许按需合成（用户自己选的，明示计费）
+ * - 其他（ask/browser/未知）→ 按配置音色加载，**缺音频的句子自动用浏览器朗读**，
+ *   已生成的句子仍用原音色——不会因为「有一句没生成」把整章锁成机器音
+ */
+function defaultEngine(): SpeechEngine {
+  const policy = normalizePolicy(ttsPolicy.value);
+  if (policy === "edge") return "edge";
+  if (policy === "cloud") return "cloud";
+  return "auto";
 }
 
-function settlePolicy(value: "browser" | "edge" | "cloud" | null) {
-  policyOpen.value = false;
-  const done = resolvePolicy;
-  resolvePolicy = null;
-  done?.(value);
-}
+/** 本章是否有该音色的音频：决定下拉里要不要出现「音色名」。 */
+const hasReadyAudio = computed(() => player.utterances.some((u) => u.ready));
+const voiceLabel = computed(() => player.speech?.voice || "预生成音色");
 
-async function confirmPolicy() {
-  const choice = policyChoice.value;
-  if (policyRemember.value) {
-    try {
-      await booksApi.setTtsPolicy(props.bookId, choice);
-      ttsPolicy.value = choice;
-    } catch {
-      // 存不上就这次生效，不打断播放
-    }
-  }
-  settlePolicy(choice);
-}
+/** 当前档位：直接反映「实际在用什么」，与播放行为保持一致。 */
+const engineChoice = computed(() => {
+  if (player.playbackMode === "browser") return "browser";
+  return player.speechEngine === "edge" ? "edge" : "voice";
+});
+
+/** 还缺多少句（播放条上的提示，不阻塞播放） */
+const pendingCount = computed(
+  () => player.utterances.filter((u) => u.engine !== "browser" && !u.ready).length,
+);
 
 /**
- * 播放前的闸门：本章有未预生成的句子时，按策略决定降级还是继续云端。
- * 返回 false 表示用户取消。
+ * 切档。
  *
- * 判定看**句子**而不是 `player.engine`：后者是「请求意图」，可能被并发请求改写，
- * 拿它做判据会出现「句子表还是云端、却被当成已降级」的漏洞。
+ * 浏览器 ↔ 音色只改播放标记，**不重载句子表**：重载会被并发请求顶掉，
+ * 表现就是「切了不生效、刷新才好」。只有 Edge 必须重载（地址由服务端给）。
  */
-async function ensurePlaybackAllowed(): Promise<boolean> {
-  const speech = player.speech;
-  if (!speech) return true;
-  // 整章就是浏览器档位：本来就不花服务端的钱
-  if (player.speechEngine === "browser") return true;
+async function switchEngine(value: string) {
+  const wasPlaying = player.playing;
+  player.stop();
 
-  const pending = speech.utterances.filter((u) => u.engine !== "browser" && !u.ready);
-  if (pending.length === 0) {
-    // 整章都已合成过：放行。不会再产生新调用，那笔钱早就花过了。
+  if (value === "browser") {
+    player.setPlaybackMode("browser");
+  } else if (value === "edge") {
+    const keepIdx = player.idx;
+    const landed = await loadChapter(player.chapterIdx, { save: false, engine: "edge" });
+    if (!landed) return;
+    player.idx = Math.min(keepIdx, Math.max(0, player.total - 1));
+  } else {
+    // 音色档：当前若是按 Edge 加载的，得换回音色地址；否则只改标记即可
+    if (player.speechEngine === "edge") {
+      const keepIdx = player.idx;
+      const landed = await loadChapter(player.chapterIdx, { save: false, engine: "auto" });
+      if (!landed) return;
+      player.idx = Math.min(keepIdx, Math.max(0, player.total - 1));
+    }
+    // 用户显式选择了音色：允许对缺音频的句子按需合成（计费）
     player.allowCloud();
-    return true;
+    player.setPlaybackMode("voice");
   }
 
-  // 认不出的策略值一律当 ask：安全默认值只能往「不花钱」的方向偏
-  let policy = normalizePolicy(ttsPolicy.value);
-  if (policy === "ask" || policy === "inherit") {
-    const choice = await askPlaybackPolicy({
-      count: pending.length,
-      chars: pending.reduce((sum, u) => sum + u.text.length, 0),
-    });
-    if (!choice) return false;
-    policy = choice;
-  }
-  if (policy === "cloud") {
-    player.allowCloud();
-    return true;
-  }
-  if (player.speechEngine === policy) return true;
-  // 降级：按所选引擎重新载入本章句子表（browser 走本机，edge 走免费服务端）
-  return await loadChapter(player.chapterIdx, { save: false, engine: policy as SpeechEngine });
+  if (wasPlaying) player.play();
 }
 
 /** 句子表还没建好时按钮不该变成「禁止」光标；点了也给一句人话。 */
@@ -621,13 +606,7 @@ function onPlayClick() {
     ElMessage.info(player.loading ? "句子表正在准备，稍等一下" : "这一章还没有可朗读的句子");
     return;
   }
-  if (player.playing) {
-    player.pause();
-    return;
-  }
-  void (async () => {
-    if (await ensurePlaybackAllowed()) player.play();
-  })();
+  player.toggle();
 }
 
 onMounted(async () => {
@@ -800,12 +779,25 @@ onBeforeUnmount(() => {
         <span>
           {{ player.idx + 1 }} / {{ player.total || 0 }} 句 · {{ modeLabel }}
           <em v-if="player.buffering" class="follow-hint">合成中…</em>
+          <em v-if="pendingCount" class="follow-hint">还缺 {{ pendingCount }} 句</em>
           <em v-if="!following" class="follow-hint">跟随已暂停</em>
         </span>
       </div>
       <div class="ctrl">
         <button :disabled="player.idx <= 0" @click="player.prev()">上一句</button>
         <button :disabled="player.idx + 1 >= player.total" @click="player.next()">下一句</button>
+        <select
+          class="engine-select"
+          :value="engineChoice"
+          :title="`切换朗读方式；本章还缺 ${pendingCount} 句音频，缺失部分默认用浏览器朗读（免费）`"
+          @change="switchEngine(($event.target as HTMLSelectElement).value)"
+        >
+          <option v-if="hasReadyAudio" value="voice">
+            {{ voiceLabel }}{{ pendingCount ? ` · 缺 ${pendingCount} 句` : "" }}
+          </option>
+          <option value="edge">Edge-TTS</option>
+          <option value="browser">浏览器朗读</option>
+        </select>
         <select
           :value="player.rate"
           @change="player.setRate(Number(($event.target as HTMLSelectElement).value))"
@@ -890,35 +882,6 @@ onBeforeUnmount(() => {
       />
     </el-drawer>
 
-    <!-- 本章还有句子没预生成：先问一句，别悄悄花掉云端额度 -->
-    <el-dialog
-      v-model="policyOpen"
-      title="本章还没有预生成朗读音频"
-      width="460px"
-      class="policy-dialog"
-      :close-on-click-modal="false"
-      @closed="settlePolicy(null)"
-    >
-      <p class="policy-hint">
-        本章还有 <b>{{ policyPending.count }}</b> 句（约 {{ policyPending.chars }} 字）没有合成音频。
-        继续用云端 TTS 会按字符消耗额度；也可以切到免费方案，之后随时能在设置里改回来。
-      </p>
-      <el-radio-group v-model="policyChoice" class="policy-choices">
-        <el-radio value="browser">浏览器朗读 · 本机合成，免费，音质一般</el-radio>
-        <el-radio value="edge">Edge 朗读 · 服务端合成，免费</el-radio>
-        <el-radio value="cloud">
-          继续云端 TTS · 计费（本次约 {{ policyPending.chars }} 字符）
-        </el-radio>
-      </el-radio-group>
-      <el-checkbox v-model="policyRemember" class="policy-remember">
-        本书都按这个选择，不再询问（可在设置里恢复）
-      </el-checkbox>
-      <template #footer>
-        <div class="policy-actions">
-          <button class="ghost" @click="settlePolicy(null)">取消</button>
-          <button class="ghost primary" @click="confirmPolicy">开始播放</button>
-        </div>
-      </template>
-    </el-dialog>
+    <!-- 朗读方式在播放条里直接切，不弹窗 -->
   </div>
 </template>

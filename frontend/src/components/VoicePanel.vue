@@ -1067,14 +1067,13 @@ onBeforeUnmount(() => {
         <el-form-item label="读到未预生成">
           <el-select v-model="bookPolicy" style="width: 100%" @change="savePolicy">
             <el-option label="跟随全局设置" value="inherit" />
-            <el-option label="每次询问（默认）" value="ask" />
-            <el-option label="浏览器朗读 · 免费，音质一般" value="browser" />
-            <el-option label="Edge 朗读 · 服务端合成，免费" value="edge" />
-            <el-option label="继续云端 TTS · 按字符计费" value="cloud" />
+            <el-option label="智能 · 有音频用音色，缺的用浏览器朗读（免费）" value="ask" />
+            <el-option label="整章 Edge-TTS · 服务端合成，免费" value="edge" />
+            <el-option label="整章云端 TTS · 按字符计费" value="cloud" />
           </el-select>
           <p class="vp-inline-tip">
-            阅读进度走到还没预生成的章节时怎么处理。选择会记在本书上，之后不再打扰；
-            想恢复询问，选「每次询问」即可。
+            只决定「本章缺音频的句子默认怎么办」，播放条里随时可以临时切换。
+            「智能」不会花钱：没合成的句子用浏览器朗读，已合成的仍用原音色。
           </p>
         </el-form-item>
         <p class="vp-plan">

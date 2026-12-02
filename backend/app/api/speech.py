@@ -178,9 +178,9 @@ async def _wrap(
     first = resolved[items[0].id] if items else None
     return ChapterSpeech(
         chapter_id=chapter_id,
-        # 章的 voice 只说「第一句实际用的音色」，不要拿 utterances.voice 的旧值
         mode=chapter_mode,
-        voice=voice_service.effective_voice(first) if first is not None else "",
+        # 章的 voice 给**音色名**（界面上要显示「龙颜」这种），不是 voice_id / 模型名
+        voice=first.name if first is not None else "",
         utterances=out,
         pending_count=len(pending),
         pending_chars=sum(len(u.text) for u in pending),

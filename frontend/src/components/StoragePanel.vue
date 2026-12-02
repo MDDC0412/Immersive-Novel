@@ -145,14 +145,13 @@ onMounted(() => void load());
           style="margin-left: 12px"
         />
       </el-form-item>
-      <el-form-item label="读到未预生成章节">
-        <el-select v-model="form.tts_playback_policy" style="width: 220px">
-          <el-option label="每次询问（默认）" value="ask" />
-          <el-option label="浏览器朗读 · 免费" value="browser" />
-          <el-option label="Edge 朗读 · 免费" value="edge" />
-          <el-option label="继续云端 TTS · 计费" value="cloud" />
+      <el-form-item label="缺音频时默认">
+        <el-select v-model="form.tts_playback_policy" style="width: 240px">
+          <el-option label="智能 · 缺的用浏览器朗读（免费）" value="ask" />
+          <el-option label="整章 Edge-TTS · 免费" value="edge" />
+          <el-option label="整章云端 TTS · 计费" value="cloud" />
         </el-select>
-        <span class="sp-hint">书的单独设置优先于这里</span>
+        <span class="sp-hint">书的单独设置优先于这里；播放条里可临时切换</span>
       </el-form-item>
       <el-form-item>
         <button class="ghost primary" :disabled="saving" @click="save">

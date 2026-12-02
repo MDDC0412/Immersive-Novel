@@ -117,11 +117,21 @@ const chapterLatest = useLatest();
 /** 已离开阅读器：卸载后启动的章节请求直接放弃，别再驱动全局播放器。 */
 let leaving = false;
 
+/** 策略 → 请求用的引擎；ask/inherit 先按原样加载，播放前再由闸门询问。 */
+function engineFromPolicy(): SpeechEngine {
+  const policy = ttsPolicy.value;
+  if (policy === "browser" || policy === "edge" || policy === "cloud") return policy;
+  return "auto";
+}
+
 async function loadChapter(
   idx: number,
   options: { reset?: boolean; save?: boolean; engine?: SpeechEngine } = {},
 ): Promise<boolean> {
   if (leaving) return false;
+  // 一次加载就用对引擎：先按 auto 拉一遍云端句子表、再重载成免费档，
+  // 中间那个窗口正是「浏览器音起头、两句后转云端」的来源。
+  const engine: SpeechEngine = options.engine ?? engineFromPolicy();
   const token = chapterLatest.begin();
   loading.value = true;
   window.clearTimeout(reportTimer);
@@ -136,7 +146,7 @@ async function loadChapter(
     localStorage.setItem(`novel:progress:${props.bookId}`, String(idx));
     window.scrollTo({ top: 0, behavior: "smooth" });
     // 句子表在建表后即可播放；音频按需合成
-    await player.load(props.bookId, idx, detail.segments, options);
+    await player.load(props.bookId, idx, detail.segments, { ...options, engine });
     if (!chapterLatest.isLatest(token)) return false;
     // 打开章节不一定等于「读到」：首次恢复进度、引用跳转都不写，
     // 只有用户明确翻章/目录跳转时才上报（save 默认 true）。
@@ -561,25 +571,32 @@ async function confirmPolicy() {
 /**
  * 播放前的闸门：本章有未预生成的句子时，按策略决定降级还是继续云端。
  * 返回 false 表示用户取消。
+ *
+ * 判定看**句子**而不是 `player.engine`：后者是「请求意图」，可能被并发请求改写，
+ * 拿它做判据会出现「句子表还是云端、却被当成已降级」的漏洞。
  */
 async function ensurePlaybackAllowed(): Promise<boolean> {
   const speech = player.speech;
-  if (!speech || speech.pending_count <= 0) return true;
-  // 已经在免费档位上，不必再问
-  if (player.engine === "browser" || player.engine === "edge") return true;
+  if (!speech) return true;
+  // 整章就是浏览器档位：本来就不花服务端的钱
+  if (player.speechEngine === "browser") return true;
+
+  const pending = speech.utterances.filter((u) => u.engine !== "browser" && !u.ready);
+  if (pending.length === 0) return true;
 
   let policy = ttsPolicy.value;
   if (policy === "ask" || policy === "inherit") {
     const choice = await askPlaybackPolicy({
-      count: speech.pending_count,
-      chars: speech.pending_chars,
+      count: pending.length,
+      chars: pending.reduce((sum, u) => sum + u.text.length, 0),
     });
     if (!choice) return false;
     policy = choice;
   }
   if (policy === "cloud") return true;
+  if (player.speechEngine === policy) return true;
   // 降级：按所选引擎重新载入本章句子表（browser 走本机，edge 走免费服务端）
-  return await loadChapter(player.chapterIdx, { save: false, engine: policy });
+  return await loadChapter(player.chapterIdx, { save: false, engine: policy as SpeechEngine });
 }
 
 /** 句子表还没建好时按钮不该变成「禁止」光标；点了也给一句人话。 */

@@ -168,11 +168,18 @@ async def _wrap(
     ]
     # 待生成 = 当前模式下「还需要服务端合成」的句子（浏览器模式不需要，不算）
     pending = [u for u in out if not u.ready and u.engine != "browser"]
+    # 章节级 mode 必须跟着覆盖走：前端多处按 mode 判断要不要去 /audio 取音频，
+    # 若覆盖成 browser 了 mode 还写着 edge，就会「用浏览器音起头、两句话后转云端」。
+    chapter_mode = mode
+    if override == "browser":
+        chapter_mode = "browser"
+    elif override in ("edge", "cloud"):
+        chapter_mode = "edge"
     first = resolved[items[0].id] if items else None
     return ChapterSpeech(
         chapter_id=chapter_id,
         # 章的 voice 只说「第一句实际用的音色」，不要拿 utterances.voice 的旧值
-        mode=mode,
+        mode=chapter_mode,
         voice=voice_service.effective_voice(first) if first is not None else "",
         utterances=out,
         pending_count=len(pending),

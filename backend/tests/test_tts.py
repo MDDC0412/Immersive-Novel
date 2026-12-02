@@ -227,11 +227,15 @@ def test_speech_engine_override_browser_and_edge(client, monkeypatch):
 
     browser = client.post(f"/api/books/{book_id}/chapters/0/speech?engine=browser").json()
     assert browser["utterances"]
+    # 章节级 mode 必须跟着覆盖走：前端按它决定要不要去 /audio 取音频，
+    # 若这里还写 edge，就会出现「浏览器音起头、两句话后转云端」。
+    assert browser["mode"] == "browser"
     assert all(u["engine"] == "browser" and u["audio_url"] is None for u in browser["utterances"])
     assert browser["pending_count"] == 0
     assert browser["pending_chars"] == 0
 
     edge_body = client.post(f"/api/books/{book_id}/chapters/0/speech?engine=edge").json()
+    assert edge_body["mode"] == "edge"
     assert all(u["engine"] == "edge" for u in edge_body["utterances"])
     assert all("engine=edge" in u["audio_url"] for u in edge_body["utterances"])
     # 一句都还没合成：整个章节都算「待预生成」

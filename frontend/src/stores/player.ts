@@ -42,6 +42,12 @@ export const usePlayerStore = defineStore("player", {
     finishedSeq: 0,
     /** 本章用的朗读引擎：auto/cloud 走配置音色（计费），edge/browser 是免费降级。 */
     engine: "auto" as SpeechEngine,
+    /**
+     * **当前这批句子表实际是用哪个引擎加载的**。
+     * 与 `engine` 分开：`engine` 是本次请求的意图，可能被并发请求改写；
+     * 刷新句子表必须沿用「这批数据是怎么来的」，否则会把免费档位刷回云端。
+     */
+    speechEngine: "auto" as SpeechEngine,
   }),
 
   getters: {
@@ -83,8 +89,10 @@ export const usePlayerStore = defineStore("player", {
       refreshLatest.invalidate();
       this.engine = options.engine ?? "auto";
       const token = loadLatest.begin();
+      const engine: SpeechEngine = options.engine ?? "auto";
+      this.engine = engine;
       try {
-        const speech = await booksApi.prepareSpeech(bookId, chapterIdx, this.engine);
+        const speech = await booksApi.prepareSpeech(bookId, chapterIdx, engine);
         // 双保险：序号最新，且落地时这一章仍是本次请求的那一章
         if (
           !loadLatest.isLatest(token) ||
@@ -94,6 +102,7 @@ export const usePlayerStore = defineStore("player", {
           return;
         }
         this.speech = speech;
+        this.speechEngine = engine;
       } catch (err) {
         if (!loadLatest.isLatest(token)) return;
         this.error = err instanceof Error ? err.message : "朗读加载失败";
@@ -122,6 +131,7 @@ export const usePlayerStore = defineStore("player", {
           pending_count: 0,
           pending_chars: 0,
         };
+        this.speechEngine = "browser";
       } finally {
         // 只有仍是最新的那次请求才允许动 loading：
         // 被顶掉的一方复位会把最新请求的加载态提前抹掉。
@@ -153,7 +163,7 @@ export const usePlayerStore = defineStore("player", {
       if (!bookId) return;
       const token = refreshLatest.begin();
       try {
-        const speech = await booksApi.prepareSpeech(bookId, chapterIdx, this.engine);
+        const speech = await booksApi.prepareSpeech(bookId, chapterIdx, this.speechEngine);
         // 刷新期间可能已经换书 / 换章，旧章节的句子表不能盖上来。
         // 注意：`load()` 与这里是两个并发入口，`load` 开始时会作废刷新，
         // 反向不成立——刷新永远不该顶掉一次换章。
@@ -218,7 +228,8 @@ export const usePlayerStore = defineStore("player", {
       this.playing = true;
       // 浏览器本机音色的句子走 speechSynthesis；服务端音色走按需合成地址。
       // 旧逻辑只看 chapter 级 mode，会把「浏览器音色」也送去 /audio（必然 400）。
-      if (this.current.engine === "browser") {
+      // 章节整体就是浏览器档位时一刀切，避免个别句子带着旧的 provider 标记混进来。
+      if (this.speechEngine === "browser" || this.current.engine === "browser") {
         this.speakBrowser();
       } else if (this.mode === "edge" && this.current.id > 0) {
         void this.playAudio();

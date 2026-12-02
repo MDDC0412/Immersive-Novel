@@ -17,6 +17,8 @@ export type JobList = components["schemas"]["JobListOut"];
 export type Job = NonNullable<JobList["items"]>[number];
 export type Progress = components["schemas"]["ProgressOut"];
 export type ProgressIn = components["schemas"]["ProgressIn"];
+export type BookDelete = components["schemas"]["BookDeleteOut"];
+export type JobCleanup = components["schemas"]["JobCleanupOut"];
 
 export const booksApi = {
   list: () => getJson<Book[]>("/api/books"),
@@ -26,7 +28,8 @@ export const booksApi = {
     form.append("file", file);
     return postForm<Book>("/api/books", form);
   },
-  remove: (id: number) => del(`/api/books/${id}`),
+  /** 删书现在是后台任务：返回 job_id，书架按它显示进度条。 */
+  remove: (id: number) => del<BookDelete>(`/api/books/${id}`),
   chapters: (id: number) => getJson<ChapterSummary[]>(`/api/books/${id}/chapters`),
   chapter: (id: number, idx: number) =>
     getJson<ChapterDetail>(`/api/books/${id}/chapters/${idx}`),
@@ -38,18 +41,26 @@ export const booksApi = {
   progress: (id: number) => getJson<Progress>(`/api/books/${id}/progress`),
   saveProgress: (id: number, body: ProgressIn) =>
     putJson<Progress>(`/api/books/${id}/progress`, body),
+  /** 手动「读到这儿」：允许把进度调回真实位置（显式操作才允许倒退）。 */
+  markProgress: (id: number, body: ProgressIn) =>
+    postJson<Progress>(`/api/books/${id}/progress/mark`, body),
 
   // ---- 索引 ----
   indexStatus: (id: number) => getJson<IndexStatus>(`/api/books/${id}/index/status`),
   startIndex: (id: number, body: IndexRequest) =>
     postJson<IndexEnqueued>(`/api/books/${id}/index`, body),
-  jobs: (params: { book_id?: number; status?: string; limit?: number }) => {
+  jobs: (params: { book_id?: number; kind?: string; ref_id?: number; status?: string; limit?: number }) => {
     const query = new URLSearchParams();
     if (params.book_id !== undefined) query.set("book_id", String(params.book_id));
+    if (params.kind) query.set("kind", params.kind);
+    if (params.ref_id !== undefined) query.set("ref_id", String(params.ref_id));
     if (params.status) query.set("status", params.status);
     query.set("limit", String(params.limit ?? 50));
     return getJson<JobList>(`/api/jobs?${query.toString()}`);
   },
+  job: (jobId: number) => getJson<Job>(`/api/jobs/${jobId}`),
   retryJob: (jobId: number) => postJson<Job>(`/api/jobs/${jobId}/retry`, {}),
   cancelJob: (jobId: number) => postJson<Job>(`/api/jobs/${jobId}/cancel`, {}),
+  cleanupJobs: (body: { ids?: number[]; statuses?: string[]; book_id?: number }) =>
+    postJson<JobCleanup>("/api/jobs/cleanup", body),
 };

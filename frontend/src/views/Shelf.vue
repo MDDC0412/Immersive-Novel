@@ -2,7 +2,15 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { ChatDotRound, MoreFilled, Setting, UploadFilled } from "@element-plus/icons-vue";
+import {
+  ChatDotRound,
+  DataLine,
+  Files,
+  MoreFilled,
+  Setting,
+  Tickets,
+  UploadFilled,
+} from "@element-plus/icons-vue";
 
 import { booksApi, type Book } from "@/api/books";
 import ChatPanel from "@/components/ChatPanel.vue";
@@ -53,6 +61,25 @@ async function refresh() {
   loading.value = true;
   try {
     books.value = await booksApi.list();
+    // 页面刷新时可能正有书在删：把任务找回来，进度条接着走
+    for (const book of books.value) {
+      if (book.status !== "deleting" || deleting.value[book.id] || deleteTimers.has(book.id)) {
+        continue;
+      }
+      const jobs = await booksApi.jobs({ kind: "book_delete", ref_id: book.id, limit: 5 });
+      const active = (jobs.items ?? []).find(
+        (job) => job.status === "running" || job.status === "queued",
+      );
+      if (active) {
+        deleting.value[book.id] = {
+          jobId: active.id,
+          progress: active.progress ?? 0,
+          detail: active.detail || "删除中…",
+          status: active.status,
+        };
+        void pollDelete(book, active.id);
+      }
+    }
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : "加载书架失败");
   } finally {
@@ -100,11 +127,64 @@ function closeMenu() {
 
 function openBook(book: Book) {
   closeMenu();
+  if (isDeleting(book)) return;
   void router.push({ name: "reader", params: { bookId: book.id } });
+}
+
+function isDeleting(book: Book): boolean {
+  return Boolean(deleting.value[book.id]) || book.status === "deleting";
+}
+
+function deletePct(book: Book): number {
+  return Math.max(0, Math.min(100, deleting.value[book.id]?.progress ?? 0));
+}
+
+/** 删书进度：book_id → 后台任务进度。书先留在书架上，删完再消失。 */
+const deleting = ref<
+  Record<number, { jobId: number; progress: number; detail: string; status: string }>
+>({});
+const deleteTimers = new Map<number, number>();
+
+function stopDeletePoll(bookId: number) {
+  const timer = deleteTimers.get(bookId);
+  if (timer) window.clearInterval(timer);
+  deleteTimers.delete(bookId);
+}
+
+async function pollDelete(book: Book, jobId: number) {
+  stopDeletePoll(book.id);
+  const tick = async () => {
+    try {
+      const job = await booksApi.job(jobId);
+      const current = deleting.value[book.id];
+      if (current) {
+        current.progress = job.progress ?? 0;
+        current.detail = job.detail || (job.status === "queued" ? "排队中…" : "");
+        current.status = job.status;
+      }
+      if (job.status === "done") {
+        stopDeletePoll(book.id);
+        delete deleting.value[book.id];
+        books.value = books.value.filter((item) => item.id !== book.id);
+        ElMessage.success(`《${book.title}》已删除`);
+        await refresh();
+      } else if (job.status === "failed" || job.status === "canceled") {
+        stopDeletePoll(book.id);
+        delete deleting.value[book.id];
+        ElMessage.error(`删除失败：${job.error || "原因未知"}`);
+        await refresh();
+      }
+    } catch {
+      // 单次轮询失败不致命，下一次接着来
+    }
+  };
+  deleteTimers.set(book.id, window.setInterval(() => void tick(), 900));
+  await tick();
 }
 
 async function remove(book: Book) {
   closeMenu();
+  if (deleting.value[book.id]) return;
   try {
     await ElMessageBox.confirm(
       `删除《${book.title}》？\n正文、章节、朗读音频与索引会一起删除，无法恢复。`,
@@ -123,9 +203,15 @@ async function remove(book: Book) {
     return;
   }
   try {
-    await booksApi.remove(book.id);
-    ElMessage.success("已删除");
-    await refresh();
+    const result = await booksApi.remove(book.id);
+    deleting.value[book.id] = {
+      jobId: result.job_id,
+      progress: 0,
+      detail: "已加入删除队列",
+      status: "queued",
+    };
+    ElMessage.info("已加入删除队列，完成前这本仍会留在书架上");
+    await pollDelete(book, result.job_id);
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : "删除失败");
   }
@@ -144,6 +230,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  for (const bookId of [...deleteTimers.keys()]) stopDeletePoll(bookId);
   window.removeEventListener("click", closeMenu);
   window.removeEventListener("scroll", closeMenu, true);
   window.removeEventListener("keydown", onEsc);
@@ -173,6 +260,18 @@ onBeforeUnmount(() => {
           <el-icon><Setting /></el-icon>
           模型配置
         </button>
+        <button class="ghost icon-btn" title="用量与预算" @click="router.push({ name: 'usage' })">
+          <el-icon><DataLine /></el-icon>
+          用量
+        </button>
+        <button class="ghost icon-btn" title="后台任务与进度" @click="router.push({ name: 'tasks' })">
+          <el-icon><Tickets /></el-icon>
+          任务
+        </button>
+        <button class="ghost icon-btn" title="提示词与产出物" @click="router.push({ name: 'manage' })">
+          <el-icon><Files /></el-icon>
+          管理
+        </button>
       </div>
     </header>
 
@@ -193,16 +292,18 @@ onBeforeUnmount(() => {
         v-for="book in books"
         :key="book.id"
         class="card"
+        :class="{ deleting: isDeleting(book) }"
         tabindex="0"
         :aria-label="book.title"
         @click="openBook(book)"
         @keydown.enter="openBook(book)"
-        @contextmenu.prevent="openMenu(book, $event)"
+        @contextmenu.prevent="isDeleting(book) ? null : openMenu(book, $event)"
       >
         <div class="card-top">
           <span class="fmt">{{ book.source_format }}</span>
           <!-- 平时不显示，悬停或键盘聚焦时才出现；误删风险降到最低 -->
           <button
+            v-if="!isDeleting(book)"
             class="more"
             type="button"
             title="更多操作（也可以直接右键）"
@@ -218,7 +319,17 @@ onBeforeUnmount(() => {
           <span>{{ book.chapter_count }} 章</span>
           <span>{{ book.total_chars.toLocaleString() }} 字</span>
         </div>
-        <div v-if="book.warnings?.length" class="warn">{{ book.warnings[0] }}</div>
+        <div v-if="book.warnings?.length && !isDeleting(book)" class="warn">
+          {{ book.warnings[0] }}
+        </div>
+
+        <div v-if="isDeleting(book)" class="del-box" @click.stop>
+          <div class="del-bar"><i :style="{ width: `${deletePct(book)}%` }" /></div>
+          <p class="del-text">
+            正在删除 {{ deletePct(book) }}%
+            <span v-if="deleting[book.id]?.detail">· {{ deleting[book.id].detail }}</span>
+          </p>
+        </div>
       </article>
 
       <p v-if="!loading && books.length === 0" class="empty">

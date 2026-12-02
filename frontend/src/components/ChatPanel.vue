@@ -26,6 +26,13 @@ const degraded = ref<string[]>([]);
 const scopeText = ref("");
 const showSteps = ref(false);
 const showHistory = ref(false);
+const retrievalOpen = ref(false);
+const retrieval = ref({ vector_k: 30, bm25_k: 30, rerank_n: 20 });
+const RETRIEVAL_PRESETS = [
+  { label: "省额度", vector_k: 10, bm25_k: 10, rerank_n: 5 },
+  { label: "标准", vector_k: 30, bm25_k: 30, rerank_n: 20 },
+  { label: "深挖", vector_k: 60, bm25_k: 60, rerank_n: 40 },
+];
 const listRef = ref<HTMLElement | null>(null);
 
 const hasBook = computed(() => typeof props.bookId === "number");
@@ -240,6 +247,41 @@ function onKeydown(event: KeyboardEvent) {
   }
 }
 
+/** 召回强度按会话保存：换一本书 / 换一个会话，互不影响。 */
+watch(
+  () => chat.value?.id,
+  () => {
+    const config = chat.value?.retrieval;
+    if (config) {
+      retrieval.value = {
+        vector_k: config.vector_k ?? 30,
+        bm25_k: config.bm25_k ?? 30,
+        rerank_n: config.rerank_n ?? 20,
+      };
+    }
+  },
+  { immediate: true },
+);
+
+function applyPreset(preset: (typeof RETRIEVAL_PRESETS)[number]) {
+  retrieval.value = {
+    vector_k: preset.vector_k,
+    bm25_k: preset.bm25_k,
+    rerank_n: preset.rerank_n,
+  };
+}
+
+async function saveRetrieval() {
+  if (!chat.value) return;
+  try {
+    chat.value = await chatApi.patch(chat.value.id, { retrieval: retrieval.value });
+    retrievalOpen.value = false;
+    ElMessage.success("召回强度已保存，下一次提问生效");
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : "保存失败");
+  }
+}
+
 watch(
   () => [props.open, props.bookId] as const,
   ([open]) => {
@@ -342,6 +384,7 @@ watch(
           <button class="ghost tiny" @click="showSteps = !showSteps">
             {{ showSteps ? "收起执行过程" : `执行过程（${steps.length} 步）` }}
           </button>
+          <button class="ghost tiny" @click="retrievalOpen = true">召回强度</button>
           <span v-if="scopeText" class="chat-scope">范围：{{ scopeText }}</span>
         </div>
 
@@ -392,5 +435,42 @@ watch(
         </div>
       </div>
     </div>
+
+    <el-dialog v-model="retrievalOpen" title="召回强度" width="460px">
+      <p class="retrieval-hint">
+        越大越不容易漏，但更慢、更费：向量路与关键词路决定候选，重排条数决定「精排多少条」。
+      </p>
+      <div class="retrieval-presets">
+        <button
+          v-for="preset in RETRIEVAL_PRESETS"
+          :key="preset.label"
+          class="ghost"
+          @click="applyPreset(preset)"
+        >
+          {{ preset.label }}
+        </button>
+      </div>
+      <el-form label-width="110px">
+        <el-form-item label="向量召回">
+          <el-input-number v-model="retrieval.vector_k" :min="1" :max="200" />
+          <span class="retrieval-unit">条</span>
+        </el-form-item>
+        <el-form-item label="BM25 召回">
+          <el-input-number v-model="retrieval.bm25_k" :min="1" :max="200" />
+          <span class="retrieval-unit">条（词级 / bigram 各一路）</span>
+        </el-form-item>
+        <el-form-item label="重排精排">
+          <el-input-number v-model="retrieval.rerank_n" :min="1" :max="100" />
+          <span class="retrieval-unit">条</span>
+        </el-form-item>
+      </el-form>
+      <p class="retrieval-hint">
+        重排每问只发 1 次请求，调大更准也更贵；没配重排时这个数不生效。保存后下一次提问生效。
+      </p>
+      <template #footer>
+        <button class="ghost" @click="retrievalOpen = false">取消</button>
+        <button class="ghost primary" @click="saveRetrieval">保存</button>
+      </template>
+    </el-dialog>
   </el-drawer>
 </template>

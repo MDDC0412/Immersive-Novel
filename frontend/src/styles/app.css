@@ -152,6 +152,36 @@ button:disabled {
   transform: translateY(-3px);
   border-color: var(--accent);
 }
+/* 删除中的书：留在原位，但不能再打开；进度条直接画在卡里 */
+.card.deleting {
+  cursor: default;
+  opacity: 0.82;
+}
+.card.deleting:hover {
+  transform: none;
+  border-color: var(--hair);
+}
+.del-box {
+  margin-top: var(--sp-3);
+}
+.del-bar {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--bg);
+  overflow: hidden;
+}
+.del-bar i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width var(--dur-mid) var(--ease-out);
+}
+.del-text {
+  margin: var(--sp-1) 0 0;
+  color: var(--accent);
+  font-size: var(--fs-micro);
+  line-height: 1.6;
+}
 .card-top {
   display: flex;
   justify-content: space-between;
@@ -598,6 +628,65 @@ button:disabled {
 }
 .ip-failed {
   margin-top: var(--sp-2);
+}
+.ip-running {
+  display: grid;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+.ip-job {
+  padding: var(--sp-2);
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-2) 55%, transparent);
+}
+.ip-job-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+.ip-job-head em {
+  font-style: normal;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.ip-failed-list {
+  display: grid;
+  gap: var(--sp-1);
+  margin: var(--sp-1) 0 var(--sp-2);
+  padding: 0;
+  list-style: none;
+}
+.ip-failed-list li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px var(--sp-2);
+  padding: var(--sp-1) 0;
+  border-bottom: 1px dashed var(--hair);
+  font-size: 12px;
+}
+.ip-failed-name {
+  color: var(--fg-2);
+}
+.ip-failed-list em {
+  grid-column: 1;
+  color: var(--accent);
+  font-style: normal;
+  font-size: 11px;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ip-failed-list button {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+  align-self: center;
+}
+.ip-jobs .ghost.tiny {
+  margin-left: auto;
 }
 .ip-scope {
   display: flex;
@@ -1132,6 +1221,24 @@ button:disabled {
 .chat-scope {
   color: var(--fg-3);
 }
+
+/* 书灵「召回强度」：三个数各自独立，预设只是快捷方式 */
+.retrieval-hint {
+  margin: 0 0 var(--sp-3);
+  color: var(--fg-3);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.retrieval-presets {
+  display: flex;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+}
+.retrieval-unit {
+  margin-left: var(--sp-2);
+  color: var(--fg-3);
+  font-size: var(--fs-micro);
+}
 .chat-notes {
   list-style: none;
   margin: 0;
@@ -1375,6 +1482,136 @@ button:disabled {
   font-size: 12px;
   color: var(--fg-2);
   cursor: pointer;
+}
+
+/* 2026-12-01：成本预估按「上架入库 / 问答 / 插图」分组 */
+.cost-book {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--sp-3);
+  margin: var(--sp-4) 0 var(--sp-3);
+  padding: var(--sp-3);
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-md);
+  background: var(--bg-2);
+}
+.cost-book .field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 260px;
+}
+.cost-book .field > span {
+  color: var(--fg-3);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.12em;
+}
+.cost-book select {
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--fg);
+}
+.cost-book-meta {
+  flex: 1;
+  min-width: 260px;
+  margin: 0;
+  color: var(--fg-3);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.cost-book-meta em {
+  font-style: normal;
+  color: var(--fg-4);
+}
+.cost-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-4);
+}
+.cost-group {
+  padding: var(--sp-3);
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-2) 55%, transparent);
+}
+.cost-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
+}
+.cost-group-head h3 {
+  margin: 0;
+  font-family: var(--font-kai);
+  font-size: 1.05rem;
+  letter-spacing: 0.04em;
+}
+.cost-badge {
+  padding: 1px 7px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-pill);
+  color: var(--fg-3);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.cost-models {
+  margin: 0 0 var(--sp-2);
+  color: var(--fg-3);
+  font-size: 11px;
+  line-height: 1.7;
+}
+.cost-models b {
+  color: var(--fg-2);
+  font-weight: 500;
+}
+.cost-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.cost-row .check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-2);
+  font-size: 12px;
+}
+.cost-row .field.inline {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+.cost-row .field.inline span {
+  color: var(--fg-3);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.cost-row input[type="number"],
+.cost-row select {
+  height: 28px;
+  padding: 0 7px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12px;
+}
+.cost-row input[type="number"] {
+  width: 66px;
+}
+.cost-note {
+  margin: var(--sp-2) 0 0;
+  color: var(--fg-3);
+  font-size: 11px;
+  line-height: 1.7;
 }
 /* 账单表：无竖线、行间发丝线，数字右对齐等宽 */
 .cost-table {
@@ -1744,4 +1981,358 @@ select option {
     linear-gradient(180deg, #0a1420 0%, #122234 45%, #070a0d 100%);
   background-attachment: fixed;
   background-size: cover;
+}
+
+/* ========================================================================== */
+/* Element Plus 主题桥接                                                       */
+/*                                                                          */
+/* 组件库默认是「白底 + 蓝色主色」，和项目的素笺/银幕两套皮肤完全撞车。       */
+/* 这里只做一件事：把 Element 的 CSS 变量映射到 tokens.css，再补几条组件级   */
+/* 规则（弹窗/下拉/按钮），不在业务组件里逐个覆盖。                          */
+/*                                                                          */
+/* 关键点：`--el-*` 必须写在 `[data-skin]` 上（<html data-skin>），           */
+/* 这样 `var(--accent)` 才能取到同一元素上的皮肤变量。                        */
+/* ========================================================================== */
+[data-skin] {
+  --el-color-primary: var(--accent);
+  --el-color-primary-light-3: color-mix(in srgb, var(--accent) 72%, var(--bg));
+  --el-color-primary-light-5: color-mix(in srgb, var(--accent) 55%, var(--bg));
+  --el-color-primary-light-7: color-mix(in srgb, var(--accent) 35%, var(--bg));
+  --el-color-primary-light-8: color-mix(in srgb, var(--accent) 25%, var(--bg));
+  --el-color-primary-light-9: color-mix(in srgb, var(--accent) 14%, var(--bg));
+  --el-color-primary-dark-2: color-mix(in srgb, var(--accent) 82%, #000);
+
+  --el-color-success: #5f8f5c;
+  --el-color-warning: #b8863b;
+  --el-color-danger: #b4503f;
+  --el-color-error: #b4503f;
+  --el-color-info: var(--fg-3);
+
+  --el-bg-color: var(--bg);
+  --el-bg-color-page: var(--bg);
+  --el-bg-color-overlay: var(--bg);
+  --el-fill-color-blank: var(--bg);
+  --el-fill-color: var(--bg-2);
+  --el-fill-color-light: var(--bg-2);
+  --el-fill-color-lighter: color-mix(in srgb, var(--bg-2) 70%, transparent);
+  --el-fill-color-extra-light: color-mix(in srgb, var(--bg-2) 45%, transparent);
+  --el-fill-color-dark: color-mix(in srgb, var(--bg-2) 82%, #000);
+  --el-fill-color-darker: color-mix(in srgb, var(--bg-2) 65%, #000);
+
+  --el-text-color-primary: var(--fg);
+  --el-text-color-regular: var(--fg-2);
+  --el-text-color-secondary: var(--fg-3);
+  --el-text-color-placeholder: var(--fg-3);
+  --el-text-color-disabled: color-mix(in srgb, var(--fg-3) 65%, transparent);
+
+  --el-border-color: var(--hair);
+  --el-border-color-light: var(--hair);
+  --el-border-color-lighter: var(--hair);
+  --el-border-color-extra-light: var(--hair);
+  --el-border-color-dark: var(--hair);
+  --el-border-color-darker: var(--hair);
+
+  --el-disabled-bg-color: var(--bg-2);
+  --el-disabled-text-color: var(--fg-3);
+  --el-disabled-border-color: var(--hair);
+
+  --el-border-radius-base: var(--radius-sm);
+  --el-border-radius-small: var(--radius-sm);
+  --el-border-radius-round: var(--radius-pill);
+  --el-font-family: var(--font-ui);
+  --el-font-size-base: 13px;
+
+  --el-box-shadow: 0 24px 60px -34px rgba(0, 0, 0, 0.55);
+  --el-box-shadow-light: 0 16px 36px -24px rgba(0, 0, 0, 0.5);
+  --el-box-shadow-lighter: 0 8px 20px -14px rgba(0, 0, 0, 0.4);
+  --el-box-shadow-dark: 0 24px 60px -28px rgba(0, 0, 0, 0.7);
+
+  --el-overlay-color: rgba(8, 7, 6, 0.62);
+  --el-overlay-color-light: rgba(8, 7, 6, 0.48);
+  --el-overlay-color-lighter: rgba(8, 7, 6, 0.32);
+  --el-mask-color: color-mix(in srgb, var(--bg) 78%, transparent);
+  --el-mask-color-extra-light: color-mix(in srgb, var(--bg) 55%, transparent);
+}
+
+/* ---- 遮罩与弹窗 ---- */
+.el-overlay {
+  background-color: rgba(8, 7, 6, 0.62);
+  backdrop-filter: blur(2px);
+}
+.el-dialog {
+  padding: 0;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  box-shadow: var(--el-box-shadow);
+  max-width: calc(100vw - 32px);
+}
+.el-dialog__header {
+  margin: 0;
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: 1px solid var(--hair);
+}
+.el-dialog__title {
+  color: var(--fg);
+  font-family: var(--font-kai);
+  font-size: 1.22rem;
+  letter-spacing: 0.08em;
+}
+.el-dialog__body {
+  padding: var(--sp-4) var(--sp-5);
+  color: var(--fg-2);
+  max-height: 70vh;
+  overflow: auto;
+}
+.el-dialog__footer {
+  padding: var(--sp-3) var(--sp-5) var(--sp-4);
+  border-top: 1px solid var(--hair);
+}
+.el-dialog__headerbtn .el-dialog__close {
+  color: var(--fg-3);
+}
+.el-dialog__headerbtn:hover .el-dialog__close {
+  color: var(--accent);
+}
+
+/* ---- 抽屉（已有基础规则，这里只补关闭按钮与遮罩） ---- */
+.el-drawer__close-btn {
+  color: var(--fg-3);
+}
+.el-drawer__close-btn:hover {
+  color: var(--accent);
+}
+
+/* ---- 表单 / 输入 ---- */
+.el-form-item__label {
+  color: var(--fg-3);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+.el-input__wrapper,
+.el-textarea__inner,
+.el-select__wrapper {
+  background-color: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 0 0 1px var(--hair) inset;
+  border-radius: var(--radius-sm);
+}
+.el-input__wrapper:hover,
+.el-textarea__inner:hover,
+.el-select__wrapper:hover {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--hair) 60%, var(--fg-3)) inset;
+}
+.el-input__wrapper.is-focus,
+.el-textarea__inner:focus,
+.el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+.el-input__inner,
+.el-textarea__inner {
+  color: var(--fg);
+}
+.el-input__inner::placeholder,
+.el-textarea__inner::placeholder {
+  color: var(--fg-3);
+}
+.el-textarea__inner {
+  padding: var(--sp-3);
+  line-height: 1.75;
+}
+.el-input-number {
+  background: transparent;
+}
+.el-input-number__decrease,
+.el-input-number__increase {
+  background: var(--bg-2);
+  color: var(--fg-2);
+  border-color: var(--hair);
+}
+.el-input-number__decrease:hover,
+.el-input-number__increase:hover {
+  color: var(--accent);
+}
+
+/* ---- 下拉 ---- */
+.el-select-dropdown {
+  background: var(--bg);
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-sm);
+}
+.el-select-dropdown__item {
+  color: var(--fg-2);
+}
+.el-select-dropdown__item.is-hovering {
+  background: var(--bg-2);
+}
+.el-select-dropdown__item.is-selected {
+  color: var(--accent);
+  font-weight: 500;
+}
+.el-popper.is-light {
+  background: var(--bg);
+  border-color: var(--hair);
+}
+.el-popper.is-light .el-popper__arrow::before {
+  background: var(--bg);
+  border-color: var(--hair);
+}
+.el-select__placeholder {
+  color: var(--fg-3);
+}
+
+/* ---- 单选 / 复选 / 开关 / 滑杆 ---- */
+.el-radio-button__inner {
+  background: var(--bg);
+  border-color: var(--hair);
+  color: var(--fg-2);
+  box-shadow: none;
+}
+.el-radio-button__inner:hover {
+  color: var(--accent);
+}
+.el-radio-button__original-radio:checked + .el-radio-button__inner {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
+  box-shadow: -1px 0 0 0 var(--accent);
+}
+.el-radio__input.is-checked .el-radio__inner {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.el-radio__input.is-checked + .el-radio__label {
+  color: var(--accent);
+}
+.el-radio__label {
+  color: var(--fg-2);
+}
+.el-checkbox__inner {
+  background: var(--bg);
+  border-color: var(--hair);
+}
+.el-checkbox__input.is-checked .el-checkbox__inner,
+.el-checkbox__input.is-indeterminate .el-checkbox__inner {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.el-checkbox__input.is-checked .el-checkbox__inner::after {
+  border-color: var(--bg);
+}
+.el-checkbox__label {
+  color: var(--fg-2);
+}
+.el-switch__core {
+  background: var(--bg-2);
+  border-color: var(--hair);
+}
+.el-switch.is-checked .el-switch__core {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.el-slider__runway {
+  background-color: var(--bg-2);
+}
+.el-slider__bar {
+  background-color: var(--accent);
+}
+.el-slider__button {
+  border-color: var(--accent);
+  background-color: var(--bg);
+}
+.el-slider__button-wrapper:hover .el-slider__button {
+  border-color: var(--accent);
+}
+
+/* ---- 标签页 ---- */
+.el-tabs__item {
+  color: var(--fg-3);
+  font-family: var(--font-ui);
+  letter-spacing: 0.06em;
+}
+.el-tabs__item:hover {
+  color: var(--fg-2);
+}
+.el-tabs__item.is-active {
+  color: var(--accent);
+}
+.el-tabs__active-bar {
+  background-color: var(--accent);
+}
+.el-tabs__nav-wrap::after {
+  height: 1px;
+  background-color: var(--hair);
+}
+
+/* ---- 按钮（MessageBox 等 Element 自带按钮） ---- */
+.el-button {
+  --el-button-bg-color: var(--bg);
+  --el-button-border-color: var(--hair);
+  --el-button-text-color: var(--fg-2);
+  --el-button-hover-bg-color: var(--bg-2);
+  --el-button-hover-border-color: color-mix(in srgb, var(--hair) 40%, var(--accent));
+  --el-button-hover-text-color: var(--fg);
+  --el-button-active-bg-color: var(--bg-2);
+  --el-button-active-border-color: var(--accent);
+  --el-button-active-text-color: var(--fg);
+}
+.el-button--primary {
+  --el-button-bg-color: var(--accent);
+  --el-button-border-color: var(--accent);
+  --el-button-text-color: var(--bg);
+  --el-button-hover-bg-color: color-mix(in srgb, var(--accent) 88%, var(--fg));
+  --el-button-hover-border-color: color-mix(in srgb, var(--accent) 88%, var(--fg));
+  --el-button-hover-text-color: var(--bg);
+  --el-button-active-bg-color: color-mix(in srgb, var(--accent) 82%, #000);
+  --el-button-active-border-color: color-mix(in srgb, var(--accent) 82%, #000);
+  --el-button-active-text-color: var(--bg);
+}
+
+/* ---- 消息框 / 轻提示 / 加载 ---- */
+.el-message-box {
+  background: var(--bg);
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-md);
+  padding: var(--sp-4);
+}
+.el-message-box__title {
+  color: var(--fg);
+  font-family: var(--font-kai);
+  letter-spacing: 0.06em;
+}
+.el-message-box__content {
+  color: var(--fg-2);
+  line-height: 1.75;
+}
+.el-message-box__headerbtn .el-message-box__close {
+  color: var(--fg-3);
+}
+.el-message-box__headerbtn:hover .el-message-box__close {
+  color: var(--accent);
+}
+.el-message {
+  background: var(--bg);
+  border-color: var(--hair);
+  color: var(--fg-2);
+}
+.el-loading-mask {
+  background-color: var(--el-mask-color);
+}
+.el-loading-spinner .path {
+  stroke: var(--accent);
+}
+
+/* ---- 禁用态：原生 .ghost 按钮在深色/浅色下都要能看出「不可点」 ---- */
+.ghost:disabled,
+.ghost[disabled] {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* ---- 小屏：弹窗别贴边 ---- */
+@media (max-width: 720px) {
+  .el-dialog {
+    width: calc(100vw - 24px) !important;
+    margin-top: 5vh;
+  }
 }

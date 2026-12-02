@@ -35,10 +35,10 @@ export interface paths {
         post?: never;
         /**
          * Delete Book
-         * @description 删书：一次调用清干净，随后在后台把空出来的磁盘空间还回去。
+         * @description 删书改为后台任务：立刻返回任务 id，书架按它显示进度条。
          *
-         *     VACUUM 不在这个请求里同步跑——它要重写整个文件，书库大时会「点删除转圈十几秒」。
-         *     排成后台任务，接口立刻返回，压缩紧跟着执行。
+         *     真正的删除（数据库级联、BM25 df 重算、音视频与插图目录、上传原文件、VACUUM）
+         *     在 `services/deletion.py` 里跑，任务中心也能看到。
          */
         delete: operations["delete_book_api_books__book_id__delete"];
         options?: never;
@@ -82,6 +82,145 @@ export interface paths {
         patch: operations["rename_chapter_api_books__book_id__chapters__idx__patch"];
         trace?: never;
     };
+    "/api/assets/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Overview */
+        get: operations["overview_api_assets_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assets/images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Images */
+        get: operations["list_images_api_assets_images_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assets/images/{asset_id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Image File
+         * @description 按资产 id 取图（管理页要能预览所有历史候选，而不只是当前生效那张）。
+         */
+        get: operations["image_file_api_assets_images__asset_id__file_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assets/images/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete Images */
+        post: operations["delete_images_api_assets_images_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assets/audio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Audio */
+        get: operations["list_audio_api_assets_audio_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assets/audio/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete Audio */
+        post: operations["delete_audio_api_assets_audio_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assets/orphans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Scan Orphans */
+        get: operations["scan_orphans_api_assets_orphans_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assets/orphans/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete Orphans */
+        post: operations["delete_orphans_api_assets_orphans_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/books/{book_id}/chapters/{idx}/speech": {
         parameters: {
             query?: never;
@@ -123,6 +262,149 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/utterances/{utterance_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Utterance
+         * @description 手动纠正某句的说话人 / 音色；改完这句的缓存音频会作废，下次播放重合成。
+         */
+        patch: operations["patch_utterance_api_utterances__utterance_id__patch"];
+        trace?: never;
+    };
+    "/api/books/{book_id}/speech/prefetch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prefetch Speech
+         * @description 按范围把整章朗读任务排进队列。
+         *
+         *     超过 5 章必须带 `risk_ack="我已知晓风险"`，否则 409：前端强确认只是第一道，
+         *     后端也得挡住直接调接口的误操作。
+         */
+        post: operations["prefetch_speech_api_books__book_id__speech_prefetch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{book_id}/voices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Voices
+         * @description 音色档案列表；第一次打开会自动建一个「旁白」。
+         */
+        get: operations["list_voices_api_books__book_id__voices_get"];
+        put?: never;
+        /** Create Voice */
+        post: operations["create_voice_api_books__book_id__voices_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/voices/{voice_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Voice */
+        delete: operations["delete_voice_api_voices__voice_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Voice */
+        patch: operations["update_voice_api_voices__voice_id__patch"];
+        trace?: never;
+    };
+    "/api/voices/{voice_id}/clone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Clone Status
+         * @description 查询克隆状态（千问审核中时前端会轮询这个）。
+         */
+        get: operations["clone_status_api_voices__voice_id__clone_get"];
+        put?: never;
+        /**
+         * Clone Voice
+         * @description 上传参考音频并克隆（仅千问 / MiniMax）。千问是异步审核，返回 `deploying`。
+         */
+        post: operations["clone_voice_api_voices__voice_id__clone_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/voices/{voice_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Voice
+         * @description 试听；**算一次计费**，返回金额。
+         */
+        post: operations["preview_voice_api_voices__voice_id__preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/voices/{voice_id}/preview/audio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview Audio */
+        get: operations["preview_audio_api_voices__voice_id__preview_audio_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/books/{book_id}/progress": {
         parameters: {
             query?: never;
@@ -135,6 +417,26 @@ export interface paths {
         /** Put Progress */
         put: operations["put_progress_api_books__book_id__progress_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{book_id}/progress/mark": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Progress
+         * @description 手动标记「读到这儿」：允许把进度调回真实位置（显式操作才允许倒退）。
+         */
+        post: operations["mark_progress_api_books__book_id__progress_mark_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -269,6 +571,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/jobs/cleanup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cleanup Jobs
+         * @description 批量删除已完成 / 失败 / 取消的任务记录。
+         *
+         *     运行中的任务绝不在这里删：先取消、等它落终态，再清。传 `ids` 时按 id 删，
+         *     传 `statuses` 时按状态删；两种都只认终态。
+         */
+        post: operations["cleanup_jobs_api_jobs_cleanup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/jobs/kinds": {
         parameters: {
             query?: never;
@@ -303,6 +628,99 @@ export interface paths {
         get: operations["book_progress_api_jobs_books__book_id__summary_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Job
+         * @description 单任务详情：书架等删除进度、任务中心刷新都用它。
+         */
+        get: operations["get_job_api_jobs__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/prompts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Prompts */
+        get: operations["list_prompts_api_prompts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/prompts/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save Prompt */
+        put: operations["save_prompt_api_prompts__key__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/prompts/{key}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reset Prompt */
+        post: operations["reset_prompt_api_prompts__key__reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/prompts/{key}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Prompt
+         * @description 用一本书的某一章跑一次当前提示词，验证它还能产出合法 JSON。
+         *
+         *     只支持 `chapter_summary`：其他提示词要么需要检索上下文，要么没有可复现的样章。
+         */
+        post: operations["test_prompt_api_prompts__key__test_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -360,6 +778,44 @@ export interface paths {
         put?: never;
         /** Search */
         post: operations["search_api_search_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Settings */
+        get: operations["read_settings_api_settings_get"];
+        /** Write Settings */
+        put: operations["write_settings_api_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/cleanup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cleanup Audio
+         * @description 按保留天数与磁盘上限清理音频。默认 dry-run，管理页确认后再真删。
+         */
+        post: operations["cleanup_audio_api_settings_cleanup_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -468,6 +924,96 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Usage */
+        get: operations["get_usage_api_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/budgets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Budgets */
+        get: operations["list_budgets_api_budgets_get"];
+        put?: never;
+        /** Create Budget */
+        post: operations["create_budget_api_budgets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/budgets/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Budget Status */
+        get: operations["budget_status_api_budgets_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/budgets/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume Budget
+         * @description 「恢复」= 按当前策略重新判一次：没超限就把暂停的任务放回去。
+         */
+        post: operations["resume_budget_api_budgets_resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/budgets/{budget_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Budget */
+        delete: operations["delete_budget_api_budgets__budget_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Budget */
+        patch: operations["update_budget_api_budgets__budget_id__patch"];
         trace?: never;
     };
     "/api/books/{book_id}/characters": {
@@ -788,15 +1334,102 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** ApplyResultOut */
+        ApplyResultOut: {
+            /**
+             * Paused
+             * @default 0
+             */
+            paused: number;
+            /**
+             * Resumed
+             * @default 0
+             */
+            resumed: number;
+        };
         /** AskIn */
         AskIn: {
             /** Question */
             question: string;
         };
+        /** AssetsOverviewOut */
+        AssetsOverviewOut: {
+            images?: components["schemas"]["BucketOut"];
+            audio?: components["schemas"]["BucketOut"];
+            /** Books */
+            books?: components["schemas"]["BookAssetsOut"][];
+            disk?: components["schemas"]["DiskOut"];
+        };
+        /** AudioAssetOut */
+        AudioAssetOut: {
+            /** Id */
+            id: number;
+            /** Book Id */
+            book_id: number;
+            /**
+             * Book Title
+             * @default
+             */
+            book_title: string;
+            /** Chapter Id */
+            chapter_id: number;
+            /**
+             * Chapter Idx
+             * @default 0
+             */
+            chapter_idx: number;
+            /**
+             * Chapter Title
+             * @default
+             */
+            chapter_title: string;
+            /**
+             * Idx
+             * @default 0
+             */
+            idx: number;
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+            /**
+             * Duration Ms
+             * @default 0
+             */
+            duration_ms: number;
+            /**
+             * Bytes
+             * @default 0
+             */
+            bytes: number;
+            /**
+             * Format
+             * @default mp3
+             */
+            format: string;
+            /** Voice Profile Id */
+            voice_profile_id?: number | null;
+            /**
+             * Status
+             * @default
+             */
+            status: string;
+        };
         /** AuthInfo */
         AuthInfo: {
             /** Enabled */
             enabled: boolean;
+        };
+        /** Body_clone_voice_api_voices__voice_id__clone_post */
+        Body_clone_voice_api_voices__voice_id__clone_post: {
+            /** File */
+            file: string;
+            /**
+             * Ref Text
+             * @default
+             */
+            ref_text: string;
         };
         /** Body_upload_book_api_books_post */
         Body_upload_book_api_books_post: {
@@ -810,6 +1443,46 @@ export interface components {
         Body_upload_reference_api_characters__entity_id__reference_post: {
             /** File */
             file: string;
+        };
+        /** BookAssetsOut */
+        BookAssetsOut: {
+            /** Book Id */
+            book_id: number;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /**
+             * Images
+             * @default 0
+             */
+            images: number;
+            /**
+             * Image Bytes
+             * @default 0
+             */
+            image_bytes: number;
+            /**
+             * Audio
+             * @default 0
+             */
+            audio: number;
+            /**
+             * Audio Bytes
+             * @default 0
+             */
+            audio_bytes: number;
+        };
+        /**
+         * BookDeleteOut
+         * @description 删书改为后台任务：立刻返回任务 id，书架按它显示进度条。
+         */
+        BookDeleteOut: {
+            /** Book Id */
+            book_id: number;
+            /** Job Id */
+            job_id: number;
         };
         /** BookOut */
         BookOut: {
@@ -831,6 +1504,182 @@ export interface components {
             warnings?: string[];
             /** Created At */
             created_at: string;
+        };
+        /** BucketOut */
+        BucketOut: {
+            /**
+             * Files
+             * @default 0
+             */
+            files: number;
+            /**
+             * Bytes
+             * @default 0
+             */
+            bytes: number;
+        };
+        /** BudgetGuardOut */
+        BudgetGuardOut: {
+            /**
+             * Blocked
+             * @default false
+             */
+            blocked: boolean;
+            /**
+             * Queue Paid Blocked
+             * @default false
+             */
+            queue_paid_blocked: boolean;
+            /**
+             * Sync Paid Blocked
+             * @default false
+             */
+            sync_paid_blocked: boolean;
+            /** Blocked Job Kinds */
+            blocked_job_kinds?: string[];
+            /** Reasons */
+            reasons?: string[];
+        };
+        /** BudgetIn */
+        BudgetIn: {
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /**
+             * Scope
+             * @default global
+             * @enum {string}
+             */
+            scope: "global" | "book";
+            /** Book Id */
+            book_id?: number | null;
+            /**
+             * Period
+             * @default month
+             * @enum {string}
+             */
+            period: "day" | "week" | "month";
+            /**
+             * Amount
+             * @default 0
+             */
+            amount: number;
+            /**
+             * On Exceed
+             * @default free_only
+             * @enum {string}
+             */
+            on_exceed: "pause_paid_jobs" | "pause_kinds" | "free_only";
+            /** Paused Kinds */
+            paused_kinds?: string[];
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+        };
+        /** BudgetOut */
+        BudgetOut: {
+            /** Id */
+            id: number;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /**
+             * Scope
+             * @default global
+             */
+            scope: string;
+            /** Book Id */
+            book_id?: number | null;
+            /**
+             * Period
+             * @default month
+             */
+            period: string;
+            /**
+             * Amount
+             * @default 0
+             */
+            amount: number;
+            /**
+             * Spent
+             * @default 0
+             */
+            spent: number;
+            /**
+             * Remaining
+             * @default 0
+             */
+            remaining: number;
+            /**
+             * Exceeded
+             * @default false
+             */
+            exceeded: boolean;
+            /**
+             * On Exceed
+             * @default free_only
+             */
+            on_exceed: string;
+            /** Paused Kinds */
+            paused_kinds?: string[];
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Period Start
+             * @default
+             */
+            period_start: string;
+            /**
+             * Period End
+             * @default
+             */
+            period_end: string;
+        };
+        /** BudgetStatusOut */
+        BudgetStatusOut: {
+            /** Policies */
+            policies?: components["schemas"]["BudgetOut"][];
+            guard?: components["schemas"]["BudgetGuardOut"];
+            /** Paused Jobs */
+            paused_jobs?: {
+                [key: string]: number;
+            };
+            /**
+             * Paused Total
+             * @default 0
+             */
+            paused_total: number;
+        };
+        /**
+         * BudgetUpdate
+         * @description 全部可选：没传的字段保持原值。
+         */
+        BudgetUpdate: {
+            /** Name */
+            name?: string | null;
+            /** Scope */
+            scope?: ("global" | "book") | null;
+            /** Book Id */
+            book_id?: number | null;
+            /** Period */
+            period?: ("day" | "week" | "month") | null;
+            /** Amount */
+            amount?: number | null;
+            /** On Exceed */
+            on_exceed?: ("pause_paid_jobs" | "pause_kinds" | "free_only") | null;
+            /** Paused Kinds */
+            paused_kinds?: string[] | null;
+            /** Enabled */
+            enabled?: boolean | null;
         };
         /** CapabilityOut */
         CapabilityOut: {
@@ -1003,6 +1852,7 @@ export interface components {
              * @default 6
              */
             mem_size: number;
+            retrieval?: components["schemas"]["RetrievalConfig"];
         };
         /** ChatOut */
         ChatOut: {
@@ -1023,6 +1873,7 @@ export interface components {
             mem_mode: string;
             /** Mem Size */
             mem_size: number;
+            retrieval?: components["schemas"]["RetrievalConfig"];
             /** Created At */
             created_at: string | null;
             /** Updated At */
@@ -1038,6 +1889,7 @@ export interface components {
             mem_mode?: ("recent" | "tokens") | null;
             /** Mem Size */
             mem_size?: number | null;
+            retrieval?: components["schemas"]["RetrievalConfig"] | null;
         };
         /** CitationOut */
         CitationOut: {
@@ -1064,6 +1916,44 @@ export interface components {
              */
             quote: string;
         };
+        /** CleanupOut */
+        CleanupOut: {
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+            /**
+             * Deleted Files
+             * @default 0
+             */
+            deleted_files: number;
+            /**
+             * Freed Bytes
+             * @default 0
+             */
+            freed_bytes: number;
+            /**
+             * Kept Files
+             * @default 0
+             */
+            kept_files: number;
+            /**
+             * Kept Bytes
+             * @default 0
+             */
+            kept_bytes: number;
+            /**
+             * Skipped Current
+             * @default 0
+             */
+            skipped_current: number;
+            /**
+             * Missing Files
+             * @default 0
+             */
+            missing_files: number;
+        };
         /** CostEstimateOut */
         CostEstimateOut: {
             /**
@@ -1082,6 +1972,45 @@ export interface components {
             unknown?: string[];
             /** Assumptions */
             assumptions?: string[];
+            /** Models */
+            models?: {
+                [key: string]: string;
+            };
+            /**
+             * Book Chars
+             * @default 0
+             */
+            book_chars: number;
+            /**
+             * Book Chapters
+             * @default 0
+             */
+            book_chapters: number;
+            /**
+             * Estimated Chunks
+             * @default 0
+             */
+            estimated_chunks: number;
+            /**
+             * Indexed Chunks
+             * @default 0
+             */
+            indexed_chunks: number;
+            /**
+             * Summary Chapters
+             * @default 0
+             */
+            summary_chapters: number;
+            /**
+             * Image Chapters
+             * @default 0
+             */
+            image_chapters: number;
+            /**
+             * Tts Chars
+             * @default 0
+             */
+            tts_chars: number;
         };
         /** CostItemOut */
         CostItemOut: {
@@ -1156,11 +2085,129 @@ export interface components {
              * @default false
              */
             whole_book: boolean;
+            /** Summary Whole Book */
+            summary_whole_book?: boolean | null;
+            /** Images Whole Book */
+            images_whole_book?: boolean | null;
+            /**
+             * With Embedding
+             * @default true
+             */
+            with_embedding: boolean;
+            /**
+             * With Tts
+             * @default false
+             */
+            with_tts: boolean;
+            /**
+             * Tts Whole Book
+             * @default false
+             */
+            tts_whole_book: boolean;
+        };
+        /** DeleteAssetsOut */
+        DeleteAssetsOut: {
+            /**
+             * Deleted
+             * @default 0
+             */
+            deleted: number;
+            /**
+             * Freed Bytes
+             * @default 0
+             */
+            freed_bytes: number;
+        };
+        /** DeleteIdsIn */
+        DeleteIdsIn: {
+            /** Ids */
+            ids?: number[];
+        };
+        /** DeletePathsIn */
+        DeletePathsIn: {
+            /** Paths */
+            paths?: string[];
+        };
+        /** DiskOut */
+        DiskOut: {
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+            /**
+             * Used
+             * @default 0
+             */
+            used: number;
+            /**
+             * Free
+             * @default 0
+             */
+            free: number;
+        };
+        /** EdgeVoiceOut */
+        EdgeVoiceOut: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** ImageAssetOut */
+        ImageAssetOut: {
+            /** Id */
+            id: number;
+            /** Book Id */
+            book_id: number;
+            /**
+             * Book Title
+             * @default
+             */
+            book_title: string;
+            /** Scene Id */
+            scene_id: number;
+            /**
+             * Path
+             * @default
+             */
+            path: string;
+            /** Url */
+            url?: string | null;
+            /**
+             * Width
+             * @default 0
+             */
+            width: number;
+            /**
+             * Height
+             * @default 0
+             */
+            height: number;
+            /**
+             * Model
+             * @default
+             */
+            model: string;
+            /**
+             * Is Current
+             * @default false
+             */
+            is_current: boolean;
+            /**
+             * Bytes
+             * @default 0
+             */
+            bytes: number;
+            /**
+             * Created At
+             * @default
+             */
+            created_at: string;
         };
         /**
          * ImageProviderOut
@@ -1317,11 +2364,41 @@ export interface components {
             has_book_summary: boolean;
             jobs?: components["schemas"]["JobProgress"];
         };
+        /**
+         * JobCleanupIn
+         * @description 批量删任务：只允许删已落终态的记录，运行中的任务不能被「清理」掉。
+         */
+        JobCleanupIn: {
+            /** Ids */
+            ids?: number[];
+            /** Statuses */
+            statuses?: string[];
+            /** Book Id */
+            book_id?: number | null;
+        };
+        /** JobCleanupOut */
+        JobCleanupOut: {
+            /**
+             * Deleted
+             * @default 0
+             */
+            deleted: number;
+            /**
+             * Kept
+             * @default 0
+             */
+            kept: number;
+        };
         /** JobListOut */
         JobListOut: {
             /** Items */
             items?: components["schemas"]["JobOut"][];
             progress?: components["schemas"]["JobProgress"];
+            /**
+             * Paused
+             * @default 0
+             */
+            paused: number;
         };
         /** JobOut */
         JobOut: {
@@ -1340,6 +2417,45 @@ export interface components {
             priority: number;
             /** Status */
             status: string;
+            /**
+             * Paused
+             * @default false
+             */
+            paused: boolean;
+            /**
+             * Paused Reason
+             * @default
+             */
+            paused_reason: string;
+            /**
+             * Progress
+             * @default 0
+             */
+            progress: number;
+            /**
+             * Stage
+             * @default
+             */
+            stage: string;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /** Payload */
+            payload?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Book Title
+             * @default
+             */
+            book_title: string;
+            /**
+             * Ref Label
+             * @default
+             */
+            ref_label: string;
             /**
              * Attempts
              * @default 0
@@ -1456,6 +2572,30 @@ export interface components {
              */
             limits_detected: boolean;
         };
+        /** OrphanOut */
+        OrphanOut: {
+            /** Kind */
+            kind: string;
+            /** Path */
+            path: string;
+            /**
+             * Bytes
+             * @default 0
+             */
+            bytes: number;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+        };
+        /** OrphanScanOut */
+        OrphanScanOut: {
+            /** Orphans */
+            orphans?: components["schemas"]["OrphanOut"][];
+            /** Missing */
+            missing?: components["schemas"]["OrphanOut"][];
+        };
         /** ParsingInfo */
         ParsingInfo: {
             /** Formats */
@@ -1552,6 +2692,41 @@ export interface components {
              */
             detail: string;
         };
+        /** PreviewIn */
+        PreviewIn: {
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+        };
+        /** PreviewOut */
+        PreviewOut: {
+            /** Voice Id */
+            voice_id: number;
+            /** Audio Url */
+            audio_url: string;
+            /**
+             * Cost
+             * @default 0
+             */
+            cost: number;
+            /**
+             * Chars
+             * @default 0
+             */
+            chars: number;
+            /**
+             * Duration Ms
+             * @default 0
+             */
+            duration_ms: number;
+            /**
+             * Billed
+             * @default false
+             */
+            billed: boolean;
+        };
         /** ProgressIn */
         ProgressIn: {
             /** Chapter Idx */
@@ -1608,6 +2783,87 @@ export interface components {
             audio_ms: number;
             /** Updated At */
             updated_at?: string | null;
+        };
+        /** PromptOut */
+        PromptOut: {
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Category */
+            category: string;
+            /** Content */
+            content: string;
+            /** Default Content */
+            default_content: string;
+            /**
+             * Is Builtin
+             * @default true
+             */
+            is_builtin: boolean;
+            /**
+             * Version
+             * @default 1
+             */
+            version: number;
+            /**
+             * Updated At
+             * @default
+             */
+            updated_at: string;
+        };
+        /** PromptTestIn */
+        PromptTestIn: {
+            /** Book Id */
+            book_id: number;
+            /**
+             * Chapter Idx
+             * @default 0
+             */
+            chapter_idx: number;
+        };
+        /** PromptTestOut */
+        PromptTestOut: {
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            /**
+             * Entities
+             * @default 0
+             */
+            entities: number;
+            /**
+             * Scenes
+             * @default 0
+             */
+            scenes: number;
+            /**
+             * Tokens In
+             * @default 0
+             */
+            tokens_in: number;
+            /**
+             * Tokens Out
+             * @default 0
+             */
+            tokens_out: number;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+            /**
+             * Prompt Version
+             * @default 0
+             */
+            prompt_version: number;
+        };
+        /** PromptUpdate */
+        PromptUpdate: {
+            /** Content */
+            content: string;
         };
         /**
          * ProviderCheck
@@ -1668,6 +2924,16 @@ export interface components {
             capabilities?: {
                 [key: string]: boolean;
             };
+            /**
+             * Cost Class
+             * @default unknown
+             * @enum {string}
+             */
+            cost_class: "free" | "paid" | "unknown";
+            /** Adapter */
+            adapter?: {
+                [key: string]: unknown;
+            } | null;
             /** Is Default */
             is_default?: boolean | null;
         };
@@ -1701,6 +2967,15 @@ export interface components {
             };
             /** Capabilities */
             capabilities?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Cost Class
+             * @default unknown
+             */
+            cost_class: string;
+            /** Adapter */
+            adapter?: {
                 [key: string]: unknown;
             };
             last_check?: components["schemas"]["ProviderCheck"] | null;
@@ -1748,6 +3023,12 @@ export interface components {
             /** Capabilities */
             capabilities?: {
                 [key: string]: boolean;
+            } | null;
+            /** Cost Class */
+            cost_class?: ("free" | "paid" | "unknown") | null;
+            /** Adapter */
+            adapter?: {
+                [key: string]: unknown;
             } | null;
             /** Is Default */
             is_default?: boolean | null;
@@ -1797,6 +3078,30 @@ export interface components {
              */
             tier: "auto" | "ambient" | "character" | "reference";
         };
+        /**
+         * RetrievalConfig
+         * @description 书灵的召回强度。三个数各自独立：
+         *
+         *     - `vector_k` / `bm25_k`：每路取多少候选（30 是实测默认）；
+         *     - `rerank_n`：送进重排的条数（重排是每问唯一花钱的环节，调大更准也更贵）。
+         */
+        RetrievalConfig: {
+            /**
+             * Vector K
+             * @default 30
+             */
+            vector_k: number;
+            /**
+             * Bm25 K
+             * @default 30
+             */
+            bm25_k: number;
+            /**
+             * Rerank N
+             * @default 20
+             */
+            rerank_n: number;
+        };
         /** SceneListOut */
         SceneListOut: {
             /** Book Id */
@@ -1811,6 +3116,22 @@ export interface components {
             provider?: components["schemas"]["ImageProviderOut"];
             /** Scenes */
             scenes?: components["schemas"]["SceneOut"][];
+            /**
+             * Has Summary
+             * @default false
+             */
+            has_summary: boolean;
+            /**
+             * Scene Source
+             * @default none
+             * @enum {string}
+             */
+            scene_source: "llm" | "rule" | "none";
+            /**
+             * Char Count
+             * @default 0
+             */
+            char_count: number;
         };
         /** SceneOut */
         SceneOut: {
@@ -1976,6 +3297,109 @@ export interface components {
             /** Char Offset */
             char_offset: number;
         };
+        /** SettingsOut */
+        SettingsOut: {
+            /**
+             * Audio Keep Days
+             * @default 30
+             */
+            audio_keep_days: number;
+            /**
+             * Audio Keep Current Chapter
+             * @default true
+             */
+            audio_keep_current_chapter: boolean;
+            /**
+             * Audio Disk Cap Mb
+             * @default 2048
+             */
+            audio_disk_cap_mb: number;
+            /**
+             * Prefetch Scope
+             * @default current
+             * @enum {string}
+             */
+            prefetch_scope: "current" | "next_n" | "range" | "all";
+            /**
+             * Prefetch Next N
+             * @default 1
+             */
+            prefetch_next_n: number;
+            /**
+             * Voice Risk Ack
+             * @default false
+             */
+            voice_risk_ack: boolean;
+            /**
+             * Last Cleanup At
+             * @default
+             */
+            last_cleanup_at: string;
+        };
+        /** SettingsUpdate */
+        SettingsUpdate: {
+            /** Audio Keep Days */
+            audio_keep_days?: number | null;
+            /** Audio Keep Current Chapter */
+            audio_keep_current_chapter?: boolean | null;
+            /** Audio Disk Cap Mb */
+            audio_disk_cap_mb?: number | null;
+            /** Prefetch Scope */
+            prefetch_scope?: ("current" | "next_n" | "range" | "all") | null;
+            /** Prefetch Next N */
+            prefetch_next_n?: number | null;
+            /** Voice Risk Ack */
+            voice_risk_ack?: boolean | null;
+        };
+        /**
+         * SpeechPrefetchIn
+         * @description 预生成范围。超过 5 章时**必须**带 `risk_ack`（后端也校验，不只靠前端弹窗）。
+         */
+        SpeechPrefetchIn: {
+            /**
+             * Scope
+             * @default current
+             * @enum {string}
+             */
+            scope: "current" | "next_n" | "range" | "all";
+            /**
+             * Next N
+             * @default 1
+             */
+            next_n: number;
+            /**
+             * Chapter From
+             * @default 0
+             */
+            chapter_from: number;
+            /** Chapter To */
+            chapter_to?: number | null;
+            /**
+             * Risk Ack
+             * @default
+             */
+            risk_ack: string;
+        };
+        /** SpeechPrefetchOut */
+        SpeechPrefetchOut: {
+            /**
+             * Enqueued
+             * @default 0
+             */
+            enqueued: number;
+            /**
+             * Chapters
+             * @default 0
+             */
+            chapters: number;
+            /**
+             * Chars
+             * @default 0
+             */
+            chars: number;
+            /** Chapter Idxs */
+            chapter_idxs?: number[];
+        };
         /**
          * StepOut
          * @description 一条过程轨迹。前端右侧面板按它逐条点亮。
@@ -2001,6 +3425,52 @@ export interface components {
              * @default 0
              */
             elapsed_ms: number;
+        };
+        /** UsageBucket */
+        UsageBucket: {
+            /** Key */
+            key: string;
+            /**
+             * Calls
+             * @default 0
+             */
+            calls: number;
+            /**
+             * Qty
+             * @default 0
+             */
+            qty: number;
+            /**
+             * Cost
+             * @default 0
+             */
+            cost: number;
+        };
+        /** UsageOut */
+        UsageOut: {
+            /**
+             * Currency
+             * @default CNY
+             */
+            currency: string;
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+            /**
+             * Group By
+             * @default action
+             */
+            group_by: string;
+            /** Items */
+            items?: components["schemas"]["UsageBucket"][];
+            /** By Kind */
+            by_kind?: components["schemas"]["UsageBucket"][];
+            /** Start */
+            start?: string | null;
+            /** End */
+            end?: string | null;
         };
         /** UtteranceOut */
         UtteranceOut: {
@@ -2030,6 +3500,37 @@ export interface components {
             ready: boolean;
             /** Audio Url */
             audio_url: string | null;
+            /** Speaker Id */
+            speaker_id?: number | null;
+            /**
+             * Speaker Name
+             * @default
+             */
+            speaker_name: string;
+            /** Voice Profile Id */
+            voice_profile_id?: number | null;
+            /**
+             * Voice Name
+             * @default
+             */
+            voice_name: string;
+            /**
+             * Engine
+             * @default edge
+             */
+            engine: string;
+            /**
+             * Browser Voice
+             * @default
+             */
+            browser_voice: string;
+        };
+        /** UtteranceUpdate */
+        UtteranceUpdate: {
+            /** Speaker Id */
+            speaker_id?: number | null;
+            /** Voice Profile Id */
+            voice_profile_id?: number | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -2043,6 +3544,218 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** VoiceCreate */
+        VoiceCreate: {
+            /** Name */
+            name: string;
+            /**
+             * Role
+             * @default character
+             * @enum {string}
+             */
+            role: "narrator" | "character" | "extra";
+            /** Entity Id */
+            entity_id?: number | null;
+            /** Provider Id */
+            provider_id?: number | null;
+            /**
+             * Voice Id
+             * @default
+             */
+            voice_id: string;
+            /**
+             * Target Model
+             * @default
+             */
+            target_model: string;
+            /**
+             * Speed
+             * @default 1
+             */
+            speed: number;
+            /**
+             * Pitch
+             * @default 0
+             */
+            pitch: number;
+            /**
+             * Volume
+             * @default 1
+             */
+            volume: number;
+        };
+        /** VoiceListOut */
+        VoiceListOut: {
+            /** Book Id */
+            book_id: number;
+            /** Items */
+            items?: components["schemas"]["VoiceOut"][];
+            /**
+             * Custom Count
+             * @default 0
+             */
+            custom_count: number;
+            /** Edge Voices */
+            edge_voices?: components["schemas"]["EdgeVoiceOut"][];
+            /** Providers */
+            providers?: components["schemas"]["VoiceProviderOut"][];
+        };
+        /** VoiceOut */
+        VoiceOut: {
+            /** Id */
+            id: number;
+            /** Book Id */
+            book_id: number;
+            /** Name */
+            name: string;
+            /**
+             * Role
+             * @default character
+             */
+            role: string;
+            /** Entity Id */
+            entity_id?: number | null;
+            /**
+             * Entity Name
+             * @default
+             */
+            entity_name: string;
+            /** Provider Id */
+            provider_id?: number | null;
+            /**
+             * Provider Name
+             * @default
+             */
+            provider_name: string;
+            /**
+             * Provider Model
+             * @default
+             */
+            provider_model: string;
+            /**
+             * Voice Id
+             * @default
+             */
+            voice_id: string;
+            /**
+             * Engine
+             * @default edge
+             * @enum {string}
+             */
+            engine: "edge" | "provider" | "browser";
+            /**
+             * Browser Voice
+             * @default
+             */
+            browser_voice: string;
+            /**
+             * Target Model
+             * @default
+             */
+            target_model: string;
+            /**
+             * Speed
+             * @default 1
+             */
+            speed: number;
+            /**
+             * Pitch
+             * @default 0
+             */
+            pitch: number;
+            /**
+             * Volume
+             * @default 1
+             */
+            volume: number;
+            /**
+             * Clone Status
+             * @default
+             */
+            clone_status: string;
+            /**
+             * Clone Voice Id
+             * @default
+             */
+            clone_voice_id: string;
+            /**
+             * Has Clone Sample
+             * @default false
+             */
+            has_clone_sample: boolean;
+            /**
+             * Can Clone
+             * @default false
+             */
+            can_clone: boolean;
+            /** Preview Url */
+            preview_url?: string | null;
+            /**
+             * Is Default
+             * @default false
+             */
+            is_default: boolean;
+            /**
+             * Sort
+             * @default 0
+             */
+            sort: number;
+            /**
+             * Is Custom
+             * @default false
+             */
+            is_custom: boolean;
+        };
+        /** VoiceProviderOut */
+        VoiceProviderOut: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** Model */
+            model: string;
+            /** Protocol */
+            protocol: string;
+            /**
+             * Can Clone
+             * @default false
+             */
+            can_clone: boolean;
+            /**
+             * Cost Class
+             * @default unknown
+             */
+            cost_class: string;
+            /** Pricing */
+            pricing?: {
+                [key: string]: number;
+            };
+        };
+        /** VoiceUpdate */
+        VoiceUpdate: {
+            /** Name */
+            name?: string | null;
+            /** Role */
+            role?: ("narrator" | "character" | "extra") | null;
+            /** Entity Id */
+            entity_id?: number | null;
+            /** Provider Id */
+            provider_id?: number | null;
+            /** Voice Id */
+            voice_id?: string | null;
+            /** Target Model */
+            target_model?: string | null;
+            /** Speed */
+            speed?: number | null;
+            /** Pitch */
+            pitch?: number | null;
+            /** Volume */
+            volume?: number | null;
+            /** Is Default */
+            is_default?: boolean | null;
+            /** Sort */
+            sort?: number | null;
         };
     };
     responses: never;
@@ -2149,11 +3862,13 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            204: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["BookDeleteOut"];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -2300,6 +4015,240 @@ export interface operations {
             };
         };
     };
+    overview_api_assets_overview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetsOverviewOut"];
+                };
+            };
+        };
+    };
+    list_images_api_assets_images_get: {
+        parameters: {
+            query?: {
+                book_id?: number | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageAssetOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    image_file_api_assets_images__asset_id__file_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_images_api_assets_images_delete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteIdsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteAssetsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_audio_api_assets_audio_get: {
+        parameters: {
+            query?: {
+                book_id?: number | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AudioAssetOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_audio_api_assets_audio_delete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteIdsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteAssetsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scan_orphans_api_assets_orphans_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrphanScanOut"];
+                };
+            };
+        };
+    };
+    delete_orphans_api_assets_orphans_delete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeletePathsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteAssetsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_speech_api_books__book_id__chapters__idx__speech_get: {
         parameters: {
             query?: never;
@@ -2395,6 +4344,338 @@ export interface operations {
             };
         };
     };
+    patch_utterance_api_utterances__utterance_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                utterance_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UtteranceUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UtteranceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    prefetch_speech_api_books__book_id__speech_prefetch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                book_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpeechPrefetchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeechPrefetchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_voices_api_books__book_id__voices_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                book_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_voice_api_books__book_id__voices_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                book_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoiceCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_voice_api_voices__voice_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                voice_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_voice_api_voices__voice_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                voice_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoiceUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clone_status_api_voices__voice_id__clone_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                voice_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clone_voice_api_voices__voice_id__clone_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                voice_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_clone_voice_api_voices__voice_id__clone_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_voice_api_voices__voice_id__preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                voice_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_audio_api_voices__voice_id__preview_audio_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                voice_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_progress_api_books__book_id__progress_get: {
         parameters: {
             query?: never;
@@ -2427,6 +4708,41 @@ export interface operations {
         };
     };
     put_progress_api_books__book_id__progress_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                book_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProgressIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgressOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_progress_api_books__book_id__progress_mark_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -2676,6 +4992,10 @@ export interface operations {
             query?: {
                 /** @description 只看这本书的任务 */
                 book_id?: number | null;
+                /** @description chunk / embed / summary / tts / image / book_delete … */
+                kind?: string | null;
+                /** @description 只看某个对象的任务 */
+                ref_id?: number | null;
                 /** @description queued / running / done / failed / canceled */
                 status?: string | null;
                 limit?: number;
@@ -2768,6 +5088,39 @@ export interface operations {
             };
         };
     };
+    cleanup_jobs_api_jobs_cleanup_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JobCleanupIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobCleanupOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_kinds_api_jobs_kinds_get: {
         parameters: {
             query?: never;
@@ -2806,6 +5159,158 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobProgress"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_job_api_jobs__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_prompts_api_prompts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptOut"][];
+                };
+            };
+        };
+    };
+    save_prompt_api_prompts__key__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromptUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_prompt_api_prompts__key__reset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_prompt_api_prompts__key__test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromptTestIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptTestOut"];
                 };
             };
             /** @description Validation Error */
@@ -2905,6 +5410,91 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SearchResultOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_settings_api_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsOut"];
+                };
+            };
+        };
+    };
+    write_settings_api_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cleanup_audio_api_settings_cleanup_post: {
+        parameters: {
+            query?: {
+                /** @description true 只预览，不真删 */
+                dry_run?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CleanupOut"];
                 };
             };
             /** @description Validation Error */
@@ -3194,6 +5784,201 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CostEstimateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_usage_api_usage_get: {
+        parameters: {
+            query?: {
+                /** @description 含；UTC 或带时区 */
+                from?: string | null;
+                /** @description 不含；UTC 或带时区 */
+                to?: string | null;
+                book_id?: number | null;
+                group_by?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_budgets_api_budgets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BudgetOut"][];
+                };
+            };
+        };
+    };
+    create_budget_api_budgets_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BudgetIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BudgetOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    budget_status_api_budgets_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BudgetStatusOut"];
+                };
+            };
+        };
+    };
+    resume_budget_api_budgets_resume_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplyResultOut"];
+                };
+            };
+        };
+    };
+    delete_budget_api_budgets__budget_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                budget_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplyResultOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_budget_api_budgets__budget_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                budget_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BudgetUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BudgetOut"];
                 };
             };
             /** @description Validation Error */

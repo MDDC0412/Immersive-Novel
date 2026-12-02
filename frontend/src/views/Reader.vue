@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import {
   ArrowLeft,
   ChatDotRound,
   Collection,
+  Microphone,
   Moon,
   Picture,
   Sunny,
@@ -15,6 +16,7 @@ import {
 import { booksApi, type Book, type ChapterDetail, type ChapterSummary } from "@/api/books";
 import type { Citation } from "@/api/chat";
 import { imagesApi, type ImageProvider, type ImageStatus, type SceneOut } from "@/api/images";
+import { voicesApi } from "@/api/voices";
 import ChapterNav from "@/components/ChapterNav.vue";
 import ChapterToc from "@/components/ChapterToc.vue";
 import ChatPanel from "@/components/ChatPanel.vue";
@@ -42,6 +44,12 @@ const chatOpen = ref(false);
 const scenesOpen = ref(false);
 const scenes = ref<SceneOut[]>([]);
 const sceneProvider = ref<ImageProvider | null>(null);
+/** 场景从哪来：摘要（llm）/ 没摘要时的规则切分（rule）/ 没有（none）。 */
+const sceneMeta = ref<{
+  hasSummary: boolean;
+  source: "llm" | "rule" | "none";
+  charCount: number;
+}>({ hasSummary: false, source: "none", charCount: 0 });
 const imageStatus = ref<ImageStatus | null>(null);
 /** 「仅图片背景」：打开后图片一直留着，直到下一个钩子换图。 */
 const imageOnly = ref(localStorage.getItem("novel:image-only") === "1");
@@ -52,20 +60,34 @@ const sceneVisible = ref(false);
 const { skin, toggle: toggleSkin } = useTheme();
 const fontSize = ref(19);
 const loading = ref(false);
+/** 屏幕上方第一条可见段落的 idx；「读到这儿」用它，而不是播放器的句号。 */
+const visibleSeg = ref(0);
+/** 本章朗读预生成：点了之后后台合成，播放时不用再等。 */
+const prefetching = ref(false);
+const ttsProgress = ref(0);
+let ttsTimer: number | undefined;
 
 const chapterTitle = computed(() => current.value?.title ?? "");
 const totalChapters = computed(() => chapters.value.length);
 const canPrev = computed(() => (current.value?.idx ?? 0) > 0);
 const canNext = computed(() => (current.value?.idx ?? 0) < totalChapters.value - 1);
 const modeLabel = computed(() =>
-  player.mode === "edge" ? "Edge-TTS" : "浏览器朗读",
+  player.current?.engine === "browser"
+    ? "浏览器朗读"
+    : player.mode === "edge"
+      ? "Edge-TTS"
+      : "浏览器朗读",
 );
 
 async function loadChapter(idx: number, options: { reset?: boolean } = {}) {
   loading.value = true;
+  stopTtsPoll();
+  prefetching.value = false;
+  ttsProgress.value = 0;
   try {
     const detail = await booksApi.chapter(props.bookId, idx);
     current.value = detail;
+    visibleSeg.value = 0;
     localStorage.setItem(`novel:progress:${props.bookId}`, String(idx));
     window.scrollTo({ top: 0, behavior: "smooth" });
     // 句子表在建表后即可播放；音频按需合成
@@ -76,10 +98,130 @@ async function loadChapter(idx: number, options: { reset?: boolean } = {}) {
       .catch(() => undefined);
     // 场景卡与插图是「有更好、没有也能读」的东西：失败只清空，不打断阅读
     void loadScenes(idx);
+    window.setTimeout(trackVisibleSeg, 350);
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : "章节加载失败");
   } finally {
     loading.value = false;
+  }
+}
+
+/**
+ * 手动「读到这儿」。
+ *
+ * 为什么要这个按钮：阅读器**只要打开一章就会把进度写到这一章**（翻目录、点下一章、
+ * 引用跳转都会），而服务端默认「只进不退」。于是「我只是翻到第 511 章看一眼」也会
+ * 被记成读到 511。这个按钮允许用户显式把进度改回真实位置，同时记下当前段落。
+ *
+ * 段落取屏幕上方第一条可见段落；正在朗读时取当前句所在的段（那才是耳朵听到的位置）。
+ */
+let scrollFrame = 0;
+function trackVisibleSeg() {
+  if (scrollFrame) return;
+  scrollFrame = requestAnimationFrame(() => {
+    scrollFrame = 0;
+    for (const node of document.querySelectorAll<HTMLElement>("p[data-seg]")) {
+      if (node.getBoundingClientRect().bottom > 130) {
+        visibleSeg.value = Number(node.dataset.seg ?? 0);
+        return;
+      }
+    }
+  });
+}
+
+async function markReadHere() {
+  const chapter = current.value;
+  if (!chapter) return;
+  const seg = player.playing ? (player.current?.seg_idx ?? visibleSeg.value) : visibleSeg.value;
+  const where = `${chapter.title} · 第 ${seg + 1} 段`;
+  try {
+    await ElMessageBox.confirm(
+      `把阅读进度标记为「${where}」？\n\n这会覆盖服务端进度（允许往回改），陪读模式的防剧透范围也会跟着变。`,
+      "读到这儿",
+      {
+        confirmButtonText: "标记到这里",
+        cancelButtonText: "取消",
+        type: "info",
+        autofocus: false,
+      },
+    );
+  } catch {
+    return;
+  }
+  try {
+    await booksApi.markProgress(props.bookId, {
+      chapter_idx: chapter.idx,
+      seg_id: seg,
+      utterance_idx: player.playing ? player.idx : 0,
+      mode: "manual",
+      audio_ms: 0,
+    });
+    localStorage.setItem(`novel:progress:${props.bookId}`, String(chapter.idx));
+    ElMessage.success(`已标记：${where}`);
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : "标记失败");
+  }
+}
+
+function stopTtsPoll() {
+  if (ttsTimer) window.clearInterval(ttsTimer);
+  ttsTimer = undefined;
+}
+
+/** 轮询本章的 tts 任务，把进度显示在播放条按钮上。 */
+function pollTts(chapterId: number) {
+  stopTtsPoll();
+  ttsTimer = window.setInterval(async () => {
+    try {
+      const jobs = await booksApi.jobs({ book_id: props.bookId, kind: "tts", limit: 20 });
+      const job = (jobs.items ?? []).find(
+        (item) =>
+          item.ref_id === chapterId &&
+          ["queued", "running", "done", "failed", "canceled"].includes(item.status),
+      );
+      if (!job) return;
+      ttsProgress.value = job.progress ?? 0;
+      if (job.status === "done") {
+        stopTtsPoll();
+        prefetching.value = false;
+        ttsProgress.value = 100;
+        ElMessage.success("本章音频已全部缓存，现在播放不用再等");
+      } else if (job.status === "failed" || job.status === "canceled") {
+        stopTtsPoll();
+        prefetching.value = false;
+        ElMessage.error(`预生成未完成：${job.error || job.status}`);
+      }
+    } catch {
+      // 单次轮询失败不致命
+    }
+  }, 2000);
+}
+
+/** 一键把本章所有句子合成好；适合准备连续听一整章。 */
+async function pregenerateChapter() {
+  const chapter = current.value;
+  if (!chapter || prefetching.value) return;
+  if (player.mode !== "edge") {
+    ElMessage.info("当前是浏览器本机朗读，不需要预生成；服务端 TTS 可用后再试。");
+    return;
+  }
+  prefetching.value = true;
+  ttsProgress.value = 0;
+  try {
+    const result = await voicesApi.prefetch(props.bookId, {
+      scope: "range",
+      next_n: 1,
+      chapter_from: chapter.idx,
+      chapter_to: chapter.idx,
+      risk_ack: "",
+    });
+    ElMessage.success(
+      `已排入 ${result.chapters ?? result.enqueued} 章，后台合成中…可以先听，后面的句子会陆续就绪`,
+    );
+    pollTts(chapter.id);
+  } catch (err) {
+    prefetching.value = false;
+    ElMessage.error(err instanceof Error ? err.message : "预生成失败");
   }
 }
 
@@ -88,6 +230,11 @@ async function loadScenes(idx: number) {
     const data = await imagesApi.scenes(props.bookId, idx);
     scenes.value = data.scenes ?? [];
     sceneProvider.value = data.provider ?? null;
+    sceneMeta.value = {
+      hasSummary: data.has_summary ?? false,
+      source: data.scene_source ?? "none",
+      charCount: data.char_count ?? 0,
+    };
     imageStatus.value = await imagesApi.status(props.bookId);
   } catch {
     scenes.value = [];
@@ -246,6 +393,7 @@ function onPlayClick() {
 onMounted(async () => {
   document.documentElement.style.setProperty("--fs-body-read", `${fontSize.value}px`);
   window.addEventListener("keydown", onKey);
+  window.addEventListener("scroll", trackVisibleSeg, { passive: true });
   try {
     book.value = await booksApi.get(props.bookId);
     chapters.value = await booksApi.chapters(props.bookId);
@@ -269,7 +417,11 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKey);
+  window.removeEventListener("scroll", trackVisibleSeg);
+  if (scrollFrame) cancelAnimationFrame(scrollFrame);
+  stopTtsPoll();
   window.clearInterval(sceneTimer);
+  player.clearAudioCache();
   player.stop();
 });
 </script>
@@ -301,6 +453,14 @@ onBeforeUnmount(() => {
         <button class="ghost" @click="scenesOpen = true">
           <el-icon><Picture /></el-icon>
           场景
+        </button>
+        <button
+          class="ghost"
+          title="音色、试听、逐句纠正与预生成"
+          @click="router.push({ name: 'voices', params: { bookId } })"
+        >
+          <el-icon><Microphone /></el-icon>
+          音色
         </button>
         <button class="ghost" :class="{ on: imageOnly }" @click="toggleImageOnly">
           <el-icon><View /></el-icon>
@@ -355,11 +515,19 @@ onBeforeUnmount(() => {
     <footer class="player">
       <button
         class="disc"
-        :class="{ busy: player.loading }"
-        :title="player.loading ? '句子表正在准备' : player.playing ? '暂停（空格）' : '开始朗读（空格）'"
+        :class="{ busy: player.loading || player.buffering }"
+        :title="
+          player.loading
+            ? '句子表正在准备'
+            : player.buffering
+              ? '正在合成当前句（首次会慢几秒）'
+              : player.playing
+                ? '暂停（空格）'
+                : '开始朗读（空格）'
+        "
         @click="onPlayClick"
       >
-        {{ player.playing ? "❚❚" : "▶" }}
+        {{ player.buffering ? "…" : player.playing ? "❚❚" : "▶" }}
       </button>
       <div
         class="now"
@@ -372,6 +540,7 @@ onBeforeUnmount(() => {
         <b>{{ chapterTitle }}</b>
         <span>
           {{ player.idx + 1 }} / {{ player.total || 0 }} 句 · {{ modeLabel }}
+          <em v-if="player.buffering" class="follow-hint">合成中…</em>
           <em v-if="!following" class="follow-hint">跟随已暂停</em>
         </span>
       </div>
@@ -391,6 +560,22 @@ onBeforeUnmount(() => {
           <option :value="2.5">2.5×</option>
           <option :value="3">3.0×</option>
         </select>
+        <button
+          class="toggle"
+          title="把当前章与当前段标记为阅读进度；允许往回改（防剧透范围会跟着变）"
+          @click="markReadHere"
+        >
+          读到这儿
+        </button>
+        <button
+          class="toggle"
+          :class="{ on: prefetching }"
+          :disabled="prefetching"
+          title="把本章所有句子先合成好，之后播放不用再等；Edge 免费，云端音色会计费"
+          @click="pregenerateChapter"
+        >
+          {{ prefetching ? (ttsProgress ? `预生成 ${ttsProgress}%` : "预生成中…") : "预生成" }}
+        </button>
         <button
           class="toggle"
           :class="{ on: autoNext }"
@@ -435,6 +620,7 @@ onBeforeUnmount(() => {
         :scenes="scenes"
         :status="imageStatus"
         :provider="sceneProvider"
+        :scene-meta="sceneMeta"
         :loading="loading"
         :image-only="imageOnly"
         :veil="sceneVeil"

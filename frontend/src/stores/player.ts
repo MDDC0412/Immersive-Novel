@@ -5,6 +5,13 @@ import { booksApi, type ChapterSpeech, type Segment, type Utterance } from "@/ap
 // 音频元素放在模块作用域：它不是响应式状态，也不该进 devtools
 let audioEl: HTMLAudioElement | null = null;
 
+// 句子音频预取：播当前句时并行把后面 4 句合成好，避免每句都等 1–2 秒。
+// 用 blob URL 而不是只靠 HTTP 缓存，切句时可以直接换 src，不用再请求。
+const audioCache = new Map<number, string>();
+const audioFetching = new Set<number>();
+const LOOKAHEAD = 4;
+let cacheEpoch = 0;
+
 /**
  * 播放器：全站唯一的状态源（AGENTS.md §5）。
  *
@@ -20,6 +27,8 @@ export const usePlayerStore = defineStore("player", {
     idx: 0,
     playing: false,
     loading: false,
+    /** 正在等服务端合成当前句（首次播放/换音色后会有几秒） */
+    buffering: false,
     error: "",
     rate: 1,
     /** 每播完一章 +1。界面据此决定要不要「无感」进下一章（开关由用户决定）。 */
@@ -55,6 +64,8 @@ export const usePlayerStore = defineStore("player", {
       this.bookId = bookId;
       this.chapterIdx = chapterIdx;
       this.error = "";
+      this.buffering = false;
+      this.clearAudioCache();
       this.loading = true;
       try {
         this.speech = await booksApi.prepareSpeech(bookId, chapterIdx);
@@ -75,6 +86,12 @@ export const usePlayerStore = defineStore("player", {
             duration_ms: null,
             ready: false,
             audio_url: null,
+            speaker_id: null,
+            speaker_name: "",
+            voice_profile_id: null,
+            voice_name: "",
+            engine: "browser",
+            browser_voice: "",
           })),
         };
       } finally {
@@ -91,10 +108,58 @@ export const usePlayerStore = defineStore("player", {
       this.idx = Number.isFinite(saved) && saved < this.total ? saved : 0;
     },
 
+    /** 清掉预取缓存（换章 / 离开阅读器）。 */
+    clearAudioCache() {
+      cacheEpoch += 1;
+      for (const url of audioCache.values()) URL.revokeObjectURL(url);
+      audioCache.clear();
+      audioFetching.clear();
+    },
+
+    /** 把后面几帧的音频先合成好；失败就算了，真正播到时还会按需请求。 */
+    prefetchAhead() {
+      if (this.mode !== "edge") return;
+      const epoch = cacheEpoch;
+      for (let offset = 1; offset <= LOOKAHEAD; offset += 1) {
+        const item = this.utterances[this.idx + offset];
+        if (!item || item.id <= 0 || item.engine === "browser") continue;
+        if (audioCache.has(item.id) || audioFetching.has(item.id)) continue;
+        const url = item.audio_url ?? `/api/utterances/${item.id}/audio`;
+        audioFetching.add(item.id);
+        fetch(url)
+          .then((response) => (response.ok ? response.blob() : null))
+          .then((blob) => {
+            if (!blob || epoch !== cacheEpoch) return;
+            const old = audioCache.get(item.id);
+            if (old) URL.revokeObjectURL(old);
+            audioCache.set(item.id, URL.createObjectURL(blob));
+            // 最多留 12 条 blob，别让长章节吃内存；优先丢离当前句最远的
+            if (audioCache.size > 12) {
+              const first = audioCache.keys().next().value;
+              if (first !== undefined && first !== item.id) {
+                const stale = audioCache.get(first);
+                if (stale) URL.revokeObjectURL(stale);
+                audioCache.delete(first);
+              }
+            }
+          })
+          .catch(() => undefined)
+          .finally(() => audioFetching.delete(item.id));
+      }
+    },
+
+    /** 服务端有声时不要等 `audio_url` 非空才走 Edge：`audio_url` 是「按需合成」
+     * 地址，点播放时由 /api/utterances/{id}/audio 现场合成。旧逻辑在 audio_url
+     * 为 null 时退回浏览器朗读，结果 Edge 男声变成系统默认女声。
+     */
     play() {
       if (!this.current) return;
       this.playing = true;
-      if (this.mode === "edge" && this.current.audio_url) {
+      // 浏览器本机音色的句子走 speechSynthesis；服务端音色走按需合成地址。
+      // 旧逻辑只看 chapter 级 mode，会把「浏览器音色」也送去 /audio（必然 400）。
+      if (this.current.engine === "browser") {
+        this.speakBrowser();
+      } else if (this.mode === "edge" && this.current.id > 0) {
         void this.playAudio();
       } else {
         this.speakBrowser();
@@ -103,15 +168,17 @@ export const usePlayerStore = defineStore("player", {
 
     pause() {
       this.playing = false;
+      this.buffering = false;
       if (audioEl) audioEl.pause();
       if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     },
 
     stop() {
       this.playing = false;
+      this.buffering = false;
       if (audioEl) {
+        // 不清 src：清空会触发 error 事件，可能让下一句误降级到浏览器朗读
         audioEl.pause();
-        audioEl.src = "";
       }
       if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     },
@@ -157,21 +224,44 @@ export const usePlayerStore = defineStore("player", {
 
     async playAudio() {
       const item = this.current;
-      if (!item?.audio_url) {
+      if (!item) return;
+      const cached = audioCache.get(item.id) ?? null;
+      const url =
+        cached ?? item.audio_url ?? (item.id > 0 ? `/api/utterances/${item.id}/audio` : null);
+      if (!url) {
         this.speakBrowser();
         return;
       }
+      // 先给后面几帧“烧水”，当前句播完时下一句通常已经好了
+      this.prefetchAhead();
+      this.buffering = true;
       audioEl ??= new Audio();
-      audioEl.src = item.audio_url;
+      audioEl.src = url;
       audioEl.playbackRate = this.rate;
       // 变速不变调：不开这个，3 倍速会变成花栗鼠
       audioEl.preservesPitch = true;
       (audioEl as HTMLAudioElement & { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true;
-      audioEl.onended = () => this.next();
-      audioEl.onerror = () => this.speakBrowser();
+      audioEl.onplaying = () => {
+        this.buffering = false;
+      };
+      audioEl.onended = () => {
+        this.buffering = false;
+        if (cached) {
+          URL.revokeObjectURL(cached);
+          audioCache.delete(item.id);
+        }
+        this.next();
+      };
+      audioEl.onerror = () => {
+        this.buffering = false;
+        if (!this.playing) return; // 暂停 / 切句导致的 src 清空，不是失败
+        this.speakBrowser();
+      };
       try {
         await audioEl.play();
       } catch {
+        this.buffering = false;
+        if (!this.playing) return;
         this.speakBrowser();
       }
     },
@@ -179,13 +269,27 @@ export const usePlayerStore = defineStore("player", {
     /** 服务端没有 TTS 时的兜底：浏览器逐句朗读。 */
     speakBrowser() {
       const item = this.current;
+      this.buffering = false;
       if (!item || !("speechSynthesis" in window)) {
         this.error = "当前浏览器不支持朗读，且服务端未配置 TTS";
         this.playing = false;
         return;
       }
       const utter = new SpeechSynthesisUtterance(item.text);
-      utter.lang = "zh-CN";
+      const voices = window.speechSynthesis.getVoices();
+      const explicit = item.browser_voice || "";
+      const saved = localStorage.getItem("novel:browser-voice");
+      const selected =
+        (explicit ? voices.find((voice) => voice.voiceURI === explicit) : undefined) ??
+        voices.find((voice) => voice.voiceURI === saved) ??
+        voices.find((voice) => /Kangkang|Yunxi|Yunjian|Yunyang|Male|男/i.test(voice.name)) ??
+        voices.find((voice) => voice.lang.toLowerCase().startsWith("zh"));
+      if (selected) {
+        utter.voice = selected;
+        utter.lang = selected.lang || "zh-CN";
+      } else {
+        utter.lang = "zh-CN";
+      }
       // 浏览器朗读的 rate 上限各家不同，统一钳到 3，超了只是更难听
       utter.rate = Math.min(3, this.rate);
       utter.onend = () => {

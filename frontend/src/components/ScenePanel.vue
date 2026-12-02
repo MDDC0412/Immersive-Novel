@@ -30,6 +30,7 @@ const props = defineProps<{
   scenes: SceneOut[];
   status: ImageStatus | null;
   provider: ImageProvider | null;
+  sceneMeta: { hasSummary: boolean; source: "llm" | "rule" | "none"; charCount: number };
   loading: boolean;
   imageOnly: boolean;
   veil: number;
@@ -292,7 +293,10 @@ void loadCharacters();
       </div>
       <div class="bar"><i :style="{ width: progress + '%' }"></i></div>
       <p class="muted small">
-        第 {{ chapterIdx + 1 }} 章《{{ chapterTitle }}》有 {{ scenes.length }} 个场景
+        《{{ chapterTitle }}》有 {{ scenes.length }} 个场景
+        <span v-if="sceneMeta.source === 'rule'" class="scene-source">
+          · 规则切分（本章还没做摘要）
+        </span>
       </p>
       <div class="row-between bg-row">
         <span class="muted small">
@@ -492,7 +496,17 @@ void loadCharacters();
       </article>
 
       <p v-if="!scenes.length" class="empty">
-        这一章还没有场景。先到书架给这本书跑「索引 / 入库」，摘要里会带出 2–5 个场景。
+        <template v-if="sceneMeta.hasSummary">
+          这一章的摘要里没有场景（模型判断为过渡段）。可以到「管理 → 提示词」调整摘要提示词，
+          或在书架重新跑一次这一章的摘要。
+        </template>
+        <template v-else-if="sceneMeta.charCount > 0 && sceneMeta.charCount < 500">
+          这一章只有 {{ sceneMeta.charCount }} 字，太短了，切不出场景；短章不配图是正常的。
+        </template>
+        <template v-else>
+          这一章还没做摘要，也没有可切分的段落。到书架「索引 / 入库」为这一章跑一次摘要，
+          场景卡就会出来；不跑摘要时，长章会按段落规则先切 2–3 幕。
+        </template>
       </p>
     </section>
   </div>
@@ -549,6 +563,9 @@ void loadCharacters();
   font-size: 12px;
   line-height: 1.7;
   margin: var(--sp-1) 0 0;
+}
+.scene-source {
+  color: var(--accent);
 }
 .warn-text {
   color: var(--accent);

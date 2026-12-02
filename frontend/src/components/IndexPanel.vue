@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 
 import { booksApi, type Book, type IndexStatus, type Job } from "@/api/books";
@@ -18,9 +19,12 @@ const props = defineProps<{ book: Book; open: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 
 const capability = useCapabilityStore();
+const router = useRouter();
 
 const status = ref<IndexStatus | null>(null);
 const failedJobs = ref<Job[]>([]);
+const failedCount = ref(0);
+const activeJobs = ref<Job[]>([]);
 const loading = ref(false);
 const starting = ref(false);
 
@@ -61,14 +65,17 @@ async function refresh() {
       const key = `${job.kind}:${job.ref_id}`;
       latestDone.set(key, Math.max(latestDone.get(key) ?? 0, job.id));
     }
-    failedJobs.value = items
-      .filter(
-        (job) =>
-          job.status === "failed" &&
-          job.ref_id != null &&
-          (latestDone.get(`${job.kind}:${job.ref_id}`) ?? 0) < job.id,
-      )
-      .slice(0, 5);
+    const failed = items.filter(
+      (job) =>
+        job.status === "failed" &&
+        job.ref_id != null &&
+        (latestDone.get(`${job.kind}:${job.ref_id}`) ?? 0) < job.id,
+    );
+    failedJobs.value = failed.slice(0, 8);
+    failedCount.value = failed.length;
+    activeJobs.value = items
+      .filter((job) => job.status === "running" || job.status === "queued")
+      .slice(0, 8);
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : "读取索引状态失败");
   } finally {
@@ -106,6 +113,30 @@ async function retryAll() {
   }
   ElMessage.success(`已重新排队 ${failedJobs.value.length} 个任务`);
   await refresh();
+}
+
+async function retryOne(job: Job) {
+  try {
+    await booksApi.retryJob(job.id);
+    ElMessage.success("已重新排队");
+    await refresh();
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : "重试失败");
+  }
+}
+
+function jobLabel(job: Job): string {
+  const names: Record<string, string> = {
+    chunk: "分块",
+    embed: "向量化",
+    summary: "章节摘要",
+    book_summary: "全书梗概",
+    bm25: "关键词索引",
+    tts: "朗读合成",
+    image: "生成插图",
+  };
+  const name = names[job.kind] ?? job.kind;
+  return job.ref_label ? `${name} · ${job.ref_label}` : name;
 }
 
 let timer: number | undefined;
@@ -172,14 +203,38 @@ onBeforeUnmount(() => window.clearInterval(timer));
       </div>
 
       <div class="ip-jobs">
-        <span v-for="(count, name) in status.jobs" :key="name" :class="{ hot: name === 'failed' && count }">
-          {{ name }} {{ count }}
+        <span
+          v-for="(count, name) in status.jobs"
+          :key="name"
+          :class="{ hot: name === 'failed' && failedCount > 0 }"
+        >
+          {{ name }} {{ name === "failed" ? failedCount : count }}
         </span>
+        <button class="ghost tiny" @click="router.push({ name: 'tasks' })">任务中心</button>
+      </div>
+
+      <div v-if="activeJobs.length" class="ip-running">
+        <p class="ip-note">正在跑：</p>
+        <div v-for="job in activeJobs" :key="job.id" class="ip-job">
+          <div class="ip-job-head">
+            <span>{{ jobLabel(job) }}</span>
+            <em>{{ job.progress ?? 0 }}%</em>
+          </div>
+          <div class="ip-bar"><i :style="{ width: `${job.progress ?? 0}%` }" /></div>
+          <p class="ip-note">{{ job.detail || job.stage || "排队中…" }}</p>
+        </div>
       </div>
 
       <div v-if="failedJobs.length" class="ip-failed">
-        <p class="ip-note warn">最近失败：{{ failedJobs[0].error || "原因未知" }}</p>
-        <button class="ghost" @click="retryAll">重试 {{ failedJobs.length }} 个失败任务</button>
+        <p class="ip-note warn">失败任务（可单个重试）：</p>
+        <ul class="ip-failed-list">
+          <li v-for="job in failedJobs" :key="job.id">
+            <span class="ip-failed-name">{{ jobLabel(job) }}</span>
+            <em>{{ job.error || "原因未知" }}</em>
+            <button class="ghost tiny" @click="retryOne(job)">重试</button>
+          </li>
+        </ul>
+        <button class="ghost" @click="retryAll">全部重试（{{ failedJobs.length }}）</button>
       </div>
 
       <hr />

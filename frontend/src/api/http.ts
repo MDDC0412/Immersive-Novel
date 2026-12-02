@@ -60,6 +60,6 @@ function sendJson<T>(method: string, path: string, body: unknown): Promise<T> {
   });
 }
 
-export function del(path: string): Promise<void> {
-  return request<void>(path, { method: "DELETE" });
+export function del<T = void>(path: string): Promise<T> {
+  return request<T>(path, { method: "DELETE" });
 }

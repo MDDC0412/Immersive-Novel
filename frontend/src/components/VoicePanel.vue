@@ -473,6 +473,18 @@ async function remove(voice: Voice) {
   }
 }
 
+/** 试听是否计费：浏览器音色与 Edge 免费，云端供应商会真实调用并记账。 */
+function previewLabel(voice: Voice): string {
+  return voice.engine === "browser" || !voice.provider_id ? "试听（免费）" : "试听（计费）";
+}
+
+function previewTitle(voice: Voice): string {
+  if (voice.clone_status === "deploying") return "音色还在供应商审核，审核通过后才能试听 / 合成";
+  return voice.engine === "browser" || !voice.provider_id
+    ? "浏览器 / Edge 本机合成，不产生费用"
+    : "会真实调用供应商并记账，金额在完成提示里显示";
+}
+
 async function preview(voice: Voice) {
   if (voice.engine === "browser") {
     if (!("speechSynthesis" in window)) {
@@ -686,7 +698,7 @@ onBeforeUnmount(() => {
         </button>
         <button class="ghost" @click="openPrefetch">
           <el-icon><VideoPlay /></el-icon>
-          预生成
+          预生成范围…
         </button>
         <button class="ghost primary" @click="openCreate">
           <el-icon><Plus /></el-icon>
@@ -719,13 +731,13 @@ onBeforeUnmount(() => {
               <template v-if="!voice.offline"> · 需联网</template>
             </small>
           </span>
-          <button class="ghost tiny" @click="previewBrowser(voice)">试听</button>
+          <button class="ghost tiny" @click="previewBrowser(voice)">试听（免费）</button>
           <button
             class="ghost tiny"
             :class="{ primary: voice.id === browserVoiceId }"
             @click="setBrowserVoice(voice)"
           >
-            {{ voice.id === browserVoiceId ? "已选" : "设为兜底" }}
+            {{ voice.id === browserVoiceId ? "已选" : "设为兜底音色" }}
           </button>
         </div>
       </div>
@@ -767,15 +779,25 @@ onBeforeUnmount(() => {
         </p>
 
         <div class="vp-card-actions">
-          <button class="ghost" @click="preview(voice)">
+          <button
+            class="ghost"
+            @click="preview(voice)"
+            :title="previewTitle(voice)"
+            :disabled="voice.clone_status === 'deploying'"
+          >
             <el-icon><Microphone /></el-icon>
-            试听
+            {{ previewLabel(voice) }}
           </button>
           <button v-if="!voice.is_default" class="ghost" @click="setDefault(voice)">
-            设为默认
+            设为默认音色
           </button>
-          <button v-if="voice.provider_id && voice.can_clone" class="ghost" @click="pickClone(voice)">
-            克隆
+          <button
+            v-if="voice.provider_id && voice.can_clone"
+            class="ghost"
+            title="上传参考音频到供应商，立即写入这个音色档案"
+            @click="pickClone(voice)"
+          >
+            上传克隆
           </button>
           <button
             v-if="voice.clone_status === 'deploying'"
@@ -939,6 +961,9 @@ onBeforeUnmount(() => {
         </el-form-item>
       </el-form>
       <template #footer>
+        <span class="vp-footer-tip">
+          克隆 / 上传 / 设计会立即写入服务端；取消只关闭窗口，不会撤销已生成的音色。
+        </span>
         <button class="ghost" @click="dialogOpen = false">取消</button>
         <button class="ghost primary" :disabled="saving" @click="save">
           {{ saving ? "保存中…" : "保存" }}
@@ -1161,6 +1186,14 @@ onBeforeUnmount(() => {
 .vp-design-input {
   width: 100%;
   margin-bottom: var(--sp-2);
+}
+.vp-footer-tip {
+  margin-right: auto;
+  color: var(--fg-3);
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: left;
+  max-width: 320px;
 }
 
 .vp-grid {

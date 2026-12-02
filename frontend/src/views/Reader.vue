@@ -642,7 +642,7 @@ onBeforeUnmount(() => {
           title="把本章所有句子先合成好，之后播放不用再等；Edge 免费，云端音色会计费"
           @click="pregenerateChapter"
         >
-          {{ prefetching ? (ttsProgress ? `预生成 ${ttsProgress}%` : "预生成中…") : "预生成" }}
+          {{ prefetching ? (ttsProgress ? `预生成 ${ttsProgress}%` : "预生成中…") : "预生成本章" }}
         </button>
         <button
           class="toggle"

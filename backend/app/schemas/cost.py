@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -9,6 +11,8 @@ class CostRequest(BaseModel):
     book_id: int | None = None
     questions: int = Field(default=10, ge=0, le=100_000)
     with_summary: bool = True
+    # full = 摘要 + 人物/别名 + 场景；lite = 只写梗概，输出费约省 80%
+    summary_mode: Literal["full", "lite"] = "full"
     with_rerank: bool = True
     # 插图：张数 = 章数 × 每章张数（需求 §3.10）；默认不算，避免给人「已经花了钱」的错觉
     with_images: bool = False

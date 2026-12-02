@@ -34,6 +34,8 @@ CHUNK_CHARS = 400
 TOKENS_PER_CHUNK = 280
 SUMMARY_TOKENS_IN = 5800
 SUMMARY_TOKENS_OUT = 2900
+# 轻量摘要只输出 {"summary": ...}：实测输出约 400–600 tokens，取 500 估
+SUMMARY_TOKENS_OUT_LITE = 500
 QUESTION_TOKENS_IN = 2500
 QUESTION_TOKENS_OUT = 400
 RERANK_PER_QUESTION = 1
@@ -120,6 +122,7 @@ async def estimate(
     with_embedding: bool = True,
     with_tts: bool = False,
     tts_whole_book: bool = False,
+    summary_mode: str = "full",
 ) -> CostEstimate:
     """估算「上架一本书 + 问 N 个问题 + 画 N 张图」的花费。
 
@@ -215,8 +218,9 @@ async def estimate(
     summary_chapters = chapters if summary_all else min(chapters, 10)
     result.summary_chapters = summary_chapters
     if with_summary:
+        lite = summary_mode == "lite"
         summary_in = summary_chapters * SUMMARY_TOKENS_IN
-        summary_out = summary_chapters * SUMMARY_TOKENS_OUT
+        summary_out = summary_chapters * (SUMMARY_TOKENS_OUT_LITE if lite else SUMMARY_TOKENS_OUT)
         summary_cost = _cost(
             summary_in,
             summary_out,
@@ -230,9 +234,13 @@ async def estimate(
         if book_id is None:
             note = "未选书：按 0 章估"
         elif summary_all:
-            note = f"全书 {summary_chapters} 章，每章约 5.8K 入 / 2.9K 出"
+            note = f"全书 {summary_chapters} 章，每章约 5.8K 入 / " + (
+                "0.5K 出（轻量）" if lite else "2.9K 出"
+            )
         else:
             note = f"只算前 10 章（全书 {chapters} 章）"
+        if lite:
+            note += "；轻量版不产出人物/场景"
         result.items.append(
             CostItem(
                 name="章节摘要",
@@ -384,6 +392,10 @@ async def estimate(
         or _price(llm_pricing, "cached_output_per_1m") is not None
     ):
         result.assumptions.append("已填缓存单价，但预估按「没有命中缓存」计算——实际账单通常更低")
+    if with_summary and summary_mode == "lite":
+        result.assumptions.append(
+            "摘要为轻量版：只写梗概，不产出人物/场景，输出按 0.5K tokens/章估"
+        )
     if not summary_all and chapters > 10:
         result.assumptions.append(f"摘要只算前 10 章，整本共 {chapters} 章")
     if with_images and not images_all and chapters > 10:

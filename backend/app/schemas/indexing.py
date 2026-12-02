@@ -25,6 +25,8 @@ class IndexRequest(BaseModel):
     # 默认 False = 只补缺失：已有分块 / 向量 / 摘要的章直接跳过，重复点击不重复烧钱。
     # True = 全部重做（重新分块会级联删向量，于是重新向量化、重新摘要，费用重新产生）。
     force: bool = False
+    # full = 摘要 + 人物/别名 + 场景（可出场景卡）；lite = 只写梗概，输出费约省 80%
+    summary_mode: Literal["full", "lite"] = "full"
 
 
 class IndexEnqueued(BaseModel):
@@ -46,3 +48,30 @@ class IndexStatusOut(BaseModel):
     chunk_strategy: str = "recursive"
     has_book_summary: bool = False
     jobs: JobProgress = Field(default_factory=JobProgress)
+
+
+class SummaryImportIn(BaseModel):
+    """导入外部生成好的章节梗概（不调模型、不计费）。
+
+    `text` 每段以「第12章」开头最稳；不带章号时按空行分段，从 `chapter_from` 顺序对应。
+    章号是目录里的 **1 基编号**；`chapter_from` / `chapter_to` 是 0 基 idx。
+    """
+
+    text: str = Field(min_length=1, max_length=500_000)
+    chapter_from: int = Field(default=0, ge=0)
+    chapter_to: int | None = Field(default=None, ge=0)
+    # False = 只补缺失，已有摘要不动；True = 用导入内容替换梗概（人物/场景增量保留）
+    overwrite: bool = False
+    # 导入后是否顺带重算全书梗概（一次 LLM 调用；不勾则沿用旧梗概）
+    refresh_book_summary: bool = False
+
+
+class SummaryImportOut(BaseModel):
+    parsed: int = 0
+    imported: int = 0
+    skipped_existing: int = 0
+    out_of_range: int = 0
+    unmatched: int = 0
+    chapter_from: int = 0
+    chapter_to: int = 0
+    book_summary_job_id: int | None = None

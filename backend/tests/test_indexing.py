@@ -15,12 +15,13 @@ from app.db.models import (
     ChapterSummary,
     Chunk,
     ChunkVector,
+    Provider,
     Segment,
     TaskJob,
 )
 from app.db.session import SessionLocal, init_db
 from app.main import app
-from app.services.indexing import indexer
+from app.services.indexing import indexer, summary_import
 from app.workers.queue import JobQueue, register
 
 NOVEL = (
@@ -224,6 +225,169 @@ async def test_summary_handler_skips_existing(monkeypatch):
         await indexer.handle_summary(session, job)
         assert job.stage == "skip"
         assert "跳过" in job.detail
+
+
+async def test_lite_summary_writes_only_summary_and_keeps_scenes(
+    monkeypatch,
+):
+    """轻量摘要：用 lite 提示词、只更新梗概，不擦掉已有的场景/人物增量。"""
+    from app.schemas.providers import ProviderIn
+    from app.services import providers as provider_service
+    from app.services.indexing.summarize import SummaryResult
+
+    await init_db()
+    async with SessionLocal() as session:
+        await session.execute(delete(Provider).where(Provider.kind == "llm"))
+        await provider_service.create_provider(
+            session,
+            ProviderIn(
+                kind="llm",
+                name="轻量摘要测试",
+                protocol="openai",
+                base_url="http://127.0.0.1:1/v1",
+                model="fake-llm",
+                api_key="x",
+                is_default=True,
+            ),
+        )
+        book_id, chapter_ids = await _book_with_chapters(session, "轻量摘要书")
+        chapter_id = chapter_ids[0]
+        scenes_json = '[{"para_range": [0, 1], "beat": "旧场景", "visual_prompt": "old"}]'
+        existing = ChapterSummary(
+            chapter_id=chapter_id,
+            book_id=book_id,
+            summary="旧摘要",
+            entities_json='{"new": [{"name": "旧人物"}]}',
+            scenes_json=scenes_json,
+            prompt_key="chapter_summary",
+        )
+        session.add(existing)
+        await session.commit()
+
+        captured: dict[str, object] = {}
+
+        async def fake_summarize(spec, title, paragraphs, **kwargs):
+            del spec, title, paragraphs
+            captured["system"] = kwargs.get("system_prompt")
+            return SummaryResult(
+                summary="轻量后的摘要", tokens_in=100, tokens_out=50, model="fake-llm"
+            )
+
+        monkeypatch.setattr(indexer, "summarize_chapter", fake_summarize)
+        job = TaskJob(
+            kind="summary",
+            book_id=book_id,
+            ref_id=chapter_id,
+            status="running",
+            payload_json='{"summary_mode": "lite", "force": true}',
+        )
+        await indexer.handle_summary(session, job)
+        await session.refresh(existing)
+
+        assert existing.summary == "轻量后的摘要"
+        assert existing.prompt_key == "chapter_summary_lite"
+        # 旧的人物/场景增量不能被空列表覆盖，否则角色卡与场景卡会一起消失
+        assert "旧人物" in existing.entities_json
+        assert existing.scenes_json == scenes_json
+        assert "不要列人物" in str(captured["system"])
+
+
+def test_summary_mode_of_payload():
+    lite = TaskJob(kind="summary", payload_json='{"summary_mode": "lite"}')
+    full = TaskJob(kind="summary", payload_json="{}")
+    assert indexer._summary_mode_of(lite) == "lite"
+    assert indexer._summary_mode_of(full) == "full"
+
+
+async def test_import_summaries_by_marker_keeps_scenes():
+    """带章号导入：按章号落位；覆盖时只换梗概，不擦已有场景/人物增量。"""
+    await init_db()
+    async with SessionLocal() as session:
+        book_id, chapter_ids = await _book_with_chapters(session, "导入梗概书")
+        scenes_json = '[{"para_range": [0, 1], "beat": "旧场景"}]'
+        existing = ChapterSummary(
+            chapter_id=chapter_ids[0],
+            book_id=book_id,
+            summary="旧梗概",
+            entities_json='{"new": [{"name": "旧人物"}]}',
+            scenes_json=scenes_json,
+        )
+        session.add(existing)
+        await session.commit()
+
+        result = await summary_import.import_summaries(
+            session,
+            await session.get(Book, book_id),
+            text="第1章：新梗概一\n第2章\n新梗概二第二行\n第3章：新梗概三",
+            chapter_from=0,
+            chapter_to=2,
+            overwrite=True,
+        )
+        await session.refresh(existing)
+        rows = list(
+            await session.scalars(
+                select(ChapterSummary)
+                .where(ChapterSummary.book_id == book_id)
+                .order_by(ChapterSummary.chapter_id)
+            )
+        )
+
+    assert result.parsed == 3
+    assert result.imported == 3
+    assert existing.summary == "新梗概一"
+    assert existing.scenes_json == scenes_json, "导入不该擦掉已有的场景"
+    assert "旧人物" in existing.entities_json
+    assert {row.summary for row in rows} == {"新梗概一", "新梗概二第二行", "新梗概三"}
+
+
+async def test_import_summaries_sequential_and_skip_existing():
+    """不带章号：按空行分段、从起始章顺序对应；默认不覆盖已有摘要。"""
+    await init_db()
+    async with SessionLocal() as session:
+        book_id, chapter_ids = await _book_with_chapters(session, "顺序导入书")
+        session.add(ChapterSummary(chapter_id=chapter_ids[1], book_id=book_id, summary="已有梗概"))
+        await session.commit()
+
+        first = await summary_import.import_summaries(
+            session,
+            await session.get(Book, book_id),
+            text="顺序梗概甲\n\n顺序梗概乙",
+            chapter_from=1,
+            chapter_to=2,
+            overwrite=False,
+        )
+        assert first.imported == 1, "第一章已有摘要，默认跳过"
+        assert first.skipped_existing == 1
+
+        second = await summary_import.import_summaries(
+            session,
+            await session.get(Book, book_id),
+            text="顺序梗概甲\n\n顺序梗概乙",
+            chapter_from=1,
+            chapter_to=2,
+            overwrite=True,
+        )
+        rows = list(
+            await session.scalars(select(ChapterSummary).where(ChapterSummary.book_id == book_id))
+        )
+
+    assert second.imported == 2
+    assert {row.summary for row in rows} == {"顺序梗概甲", "顺序梗概乙"}
+
+
+async def test_import_summaries_out_of_range_is_counted():
+    await init_db()
+    async with SessionLocal() as session:
+        book_id, _ = await _book_with_chapters(session, "越界导入书")
+        result = await summary_import.import_summaries(
+            session,
+            await session.get(Book, book_id),
+            text="第99章：不存在的章",
+            chapter_from=0,
+            chapter_to=2,
+        )
+    assert result.imported == 0
+    assert result.out_of_range == 1
 
 
 def test_index_endpoints(client):

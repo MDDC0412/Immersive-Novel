@@ -67,6 +67,25 @@ async def _book(session, title: str, chapters: int, chunks_per_chapter: int) -> 
     return book.id
 
 
+async def test_lite_summary_estimate_uses_less_output():
+    """轻量摘要只算 0.5K 输出/章：输入不变，输出明显变少。"""
+    await init_db()
+    async with SessionLocal() as session:
+        book_id = await _book(session, "轻量估书", 3, 2)
+        full = await cost_service.estimate(
+            session, book_id=book_id, with_summary=True, summary_mode="full"
+        )
+        lite = await cost_service.estimate(
+            session, book_id=book_id, with_summary=True, summary_mode="lite"
+        )
+
+    full_item = next(item for item in full.items if item.name == "章节摘要")
+    lite_item = next(item for item in lite.items if item.name == "章节摘要")
+    assert lite_item.tokens_in == full_item.tokens_in
+    assert lite_item.tokens_out < full_item.tokens_out
+    assert any("轻量" in note for note in lite.assumptions)
+
+
 async def test_estimate_without_pricing_reports_unknown():
     """没填单价时必须明说「不知道」，而不是显示 0 元让人以为免费。"""
     await init_db()

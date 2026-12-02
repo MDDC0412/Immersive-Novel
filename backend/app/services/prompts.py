@@ -54,6 +54,14 @@ BOOK_SUMMARY = (
     "点明题材、主线、主要人物与故事走向。只输出梗概本身，不要任何解释。"
 )
 
+# 轻量摘要：只写梗概，不产出人物/场景。输出 token 大约降到完整版的 1/6，
+# 代价是这些章不会有角色卡增量与场景卡（图也就只能靠规则切分）。
+CHAPTER_SUMMARY_LITE = (
+    "你是小说分析助手。只输出一个 JSON 对象，不要解释，不要 markdown 代码块。\n"
+    'JSON 结构：{"summary": "120 字以内的本章梗概"}\n'
+    "要求：只写这一章发生了什么、推进了什么；不要列人物、别名或场景。"
+)
+
 CHAT_ANSWER = """你是一位陪读助手，帮读者理解他正在读的小说。
 
 规则：
@@ -78,6 +86,12 @@ BUILTINS: dict[str, Builtin] = {
         name="章节摘要 / 人物 / 场景",
         category="indexing",
         content=CHAPTER_SUMMARY,
+    ),
+    "chapter_summary_lite": Builtin(
+        key="chapter_summary_lite",
+        name="章节摘要（轻量：只写梗概）",
+        category="indexing",
+        content=CHAPTER_SUMMARY_LITE,
     ),
     "book_summary": Builtin(
         key="book_summary", name="全书梗概", category="indexing", content=BOOK_SUMMARY

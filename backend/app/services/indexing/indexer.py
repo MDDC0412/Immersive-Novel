@@ -82,6 +82,16 @@ def _force_of(job: TaskJob) -> bool:
     return bool(isinstance(payload, dict) and payload.get("force"))
 
 
+def _summary_mode_of(job: TaskJob) -> str:
+    """full（摘要+人物+场景）或 lite（只写梗概，输出费约省 80%）。"""
+    try:
+        payload = json.loads(job.payload_json or "{}")
+    except json.JSONDecodeError:
+        return "full"
+    value = payload.get("summary_mode") if isinstance(payload, dict) else None
+    return "lite" if value == "lite" else "full"
+
+
 # 等前置任务跑完的上限：并发起来之后，后置任务可能先被调度
 _WAIT_SECONDS = 5
 _WAIT_ROUNDS = 60  # 最多等 5 分钟
@@ -370,7 +380,8 @@ async def handle_summary(session: AsyncSession, job: TaskJob) -> None:
             retryable=False,
         )
 
-    prompt_text, prompt_version = await prompts.get_content(session, "chapter_summary")
+    prompt_key = "chapter_summary_lite" if _summary_mode_of(job) == "lite" else "chapter_summary"
+    prompt_text, prompt_version = await prompts.get_content(session, prompt_key)
     segments = list(
         await session.scalars(
             select(Segment).where(Segment.chapter_id == chapter.id).order_by(Segment.idx)
@@ -400,13 +411,17 @@ async def handle_summary(session: AsyncSession, job: TaskJob) -> None:
         detail=f"第 {chapter.idx + 1} 章：写入摘要与场景",
     )
 
-    payload = {
-        "book_id": book.id,
-        "summary": result.summary,
-        "entities_json": json.dumps(
+    existing = await session.get(ChapterSummary, chapter.id)
+    lite = prompt_key == "chapter_summary_lite"
+    if lite:
+        # 轻量版不产出人物/场景：保留这一章原有的增量，别把已有的角色卡与场景卡擦掉
+        entities_json = existing.entities_json if existing is not None else "{}"
+        scenes_json = existing.scenes_json if existing is not None else "[]"
+    else:
+        entities_json = json.dumps(
             {"new": result.entities, "aliases": result.aliases}, ensure_ascii=False
-        ),
-        "scenes_json": json.dumps(
+        )
+        scenes_json = json.dumps(
             [
                 {
                     "para_range": [scene.seg_start, scene.seg_end],
@@ -416,23 +431,30 @@ async def handle_summary(session: AsyncSession, job: TaskJob) -> None:
                 for scene in result.scenes
             ],
             ensure_ascii=False,
-        ),
+        )
+
+    payload = {
+        "book_id": book.id,
+        "summary": result.summary,
+        "entities_json": entities_json,
+        "scenes_json": scenes_json,
         "model": result.model,
         "tokens_in": result.tokens_in,
         "tokens_out": result.tokens_out,
         # 记下用的是哪一版提示词：以后改坏了能追溯是哪版生成的
-        "prompt_key": "chapter_summary",
+        "prompt_key": prompt_key,
         "prompt_version": prompt_version,
     }
 
-    existing = await session.get(ChapterSummary, chapter.id)
     if existing is None:
         session.add(ChapterSummary(chapter_id=chapter.id, **payload))
     else:
         for key, value in payload.items():
             setattr(existing, key, value)
 
-    await _merge_entities(session, book.id, chapter.id, result.entities, result.aliases)
+    if not lite:
+        # 轻量版没有新人物/场景可合并；调 sync 反而会按空列表重建
+        await _merge_entities(session, book.id, chapter.id, result.entities, result.aliases)
     await session.commit()
     await usage.record_llm(
         session,
@@ -444,11 +466,13 @@ async def handle_summary(session: AsyncSession, job: TaskJob) -> None:
         ref_type="chapter",
         ref_id=chapter.id,
     )
-    # M4：摘要里带回来的场景立刻落成 scenes 行，阅读器打开这一章就有场景卡
-    await scene_service.sync_chapter(session, chapter.id)
+    if not lite:
+        # M4：摘要里带回来的场景立刻落成 scenes 行，阅读器打开这一章就有场景卡
+        await scene_service.sync_chapter(session, chapter.id)
     logger.info(
-        "第 %s 章摘要完成（%d/%d tokens，%d 人物，%d 场景%s）",
+        "第 %s 章摘要完成（%s，%d/%d tokens，%d 人物，%d 场景%s）",
         chapter.idx,
+        prompt_key,
         result.tokens_in,
         result.tokens_out,
         len(result.entities),
@@ -652,12 +676,14 @@ async def enqueue_book_index(
     with_summary: bool | None = None,
     reasoning: ReasoningLevel = "disabled",
     force: bool = False,
+    summary_mode: str = "full",
     stats: dict[str, int] | None = None,
 ) -> list[TaskJob]:
     """为一段章节范围排入 分块 → 向量化 →（可选）摘要，最后排全书梗概。
 
     `force=False`（默认）只补缺失：已有分块/摘要的章不重做，**不重复烧钱**；
     `force=True` 才全部重做（重新分块会级联删向量，于是重新向量化、重新摘要）。
+    `summary_mode="lite"` 只写梗概（不产出人物/场景），输出费约省 80%。
     """
     book = await session.get(Book, book_id)
     if book is None:
@@ -665,8 +691,11 @@ async def enqueue_book_index(
 
     if with_summary is None:
         with_summary = (await provider_service.default_spec(session, "llm")) is not None
+    mode = "lite" if summary_mode == "lite" else "full"
 
-    payload_json = json.dumps({"reasoning": reasoning, "force": force}, ensure_ascii=False)
+    payload_json = json.dumps(
+        {"reasoning": reasoning, "force": force, "summary_mode": mode}, ensure_ascii=False
+    )
     counters = stats if stats is not None else {}
     counters.setdefault("skipped_chapters", 0)
 

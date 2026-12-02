@@ -33,6 +33,7 @@ async def estimate(
         with_embedding=payload.with_embedding,
         with_tts=payload.with_tts,
         tts_whole_book=payload.tts_whole_book,
+        summary_mode=payload.summary_mode,
     )
     return CostEstimateOut(
         currency=estimate_result.currency,

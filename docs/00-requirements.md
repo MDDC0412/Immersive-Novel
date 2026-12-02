@@ -152,6 +152,11 @@
   - MiniMax：先 `POST /v1/files/upload`（`purpose=voice_clone`）拿 `file_id`，
     再 `POST /v1/voice_clone` 绑定成用户自定义 `voice_id`。
   - 克隆出来的音色必须记录 `target_model`（千问要求复刻与合成用同一个模型，否则合成失败）。
+  - **上传入口**：已保存的云端音色，在「编辑音色」弹窗里直接上传参考音频；也保留卡片上的
+    「克隆」按钮。新建音色要先保存拿到 profile id，再上传。
+- **音色设计（提示词捏音色）不在 M5 范围**：千问 `voice_design` / MiniMax `voice_design`
+  都能用自然语言生成音色，但千问要求 `qwen-audio-3.1-*` 或 `cosyvoice-v3.x`，当前接入的
+  `qwen-audio-3.0-tts-flash` 明确不支持；要做需先确认供应商与目标模型，再单独加适配器/接口/UI。
 - 降级阶梯：付费 TTS → 本地大模型 → 本地轻量（Qwen3-TTS 0.6B GGUF，CPU 可跑）→ **Edge-TTS（内置默认）** → 浏览器 speechSynthesis。
 
 ### 3.9 插图

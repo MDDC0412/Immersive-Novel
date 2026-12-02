@@ -19,8 +19,9 @@ class VoiceProviderOut(BaseModel):
     name: str
     model: str
     protocol: str
-    # 只有千问 / MiniMax 才显示克隆入口（需求 §3.8）
+    # 只有千问 / MiniMax 才显示克隆 / 设计入口（需求 §3.8）
     can_clone: bool = False
+    can_design: bool = False
     cost_class: str = "unknown"
     # 预生成确认框要按真实单价估算金额
     pricing: dict[str, float] = Field(default_factory=dict)
@@ -46,8 +47,11 @@ class VoiceOut(BaseModel):
     volume: float = 1.0
     clone_status: str = ""
     clone_voice_id: str = ""
+    design_prompt: str = ""
+    design_status: str = ""
     has_clone_sample: bool = False
     can_clone: bool = False
+    can_design: bool = False
     preview_url: str | None = None
     is_default: bool = False
     sort: int = 0
@@ -102,6 +106,13 @@ class PreviewOut(BaseModel):
     duration_ms: int = 0
     # 试听算一次计费（需求 §3.10），返回金额让用户看得见
     billed: bool = False
+
+
+class VoiceDesignIn(BaseModel):
+    """提示词设计音色：千问 500 字描述 / 15–200 字试听；MiniMax 500 字试听。"""
+
+    prompt: str = Field(min_length=1, max_length=500)
+    preview_text: str = Field(min_length=1, max_length=500)
 
 
 class UtteranceUpdate(BaseModel):

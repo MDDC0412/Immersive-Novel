@@ -21,6 +21,7 @@ from app.schemas.voices import (
     PreviewIn,
     PreviewOut,
     VoiceCreate,
+    VoiceDesignIn,
     VoiceListOut,
     VoiceOut,
     VoiceProviderOut,
@@ -46,6 +47,12 @@ def _can_clone(provider: Provider | None) -> bool:
     return tts_provider.supports_clone(provider_service.to_spec(provider))
 
 
+def _can_design(provider: Provider | None) -> bool:
+    if provider is None:
+        return False
+    return tts_provider.supports_design(provider_service.to_spec(provider))
+
+
 def _provider_out(provider: Provider) -> VoiceProviderOut:
     pricing = usage_service.pricing_of(provider)
     return VoiceProviderOut(
@@ -54,6 +61,7 @@ def _provider_out(provider: Provider) -> VoiceProviderOut:
         model=provider.model,
         protocol=provider.protocol,
         can_clone=_can_clone(provider),
+        can_design=_can_design(provider),
         cost_class=provider.cost_class or "unknown",
         pricing={
             str(key): float(value)
@@ -99,8 +107,11 @@ async def _out(
         volume=profile.volume,
         clone_status=profile.clone_status,
         clone_voice_id=profile.clone_voice_id,
+        design_prompt=profile.design_prompt,
+        design_status=profile.design_status,
         has_clone_sample=bool(profile.clone_audio_path),
         can_clone=_can_clone(provider),
+        can_design=_can_design(provider),
         preview_url=f"/api/voices/{profile.id}/preview/audio" if profile.preview_path else None,
         is_default=profile.is_default,
         sort=profile.sort,
@@ -197,6 +208,26 @@ async def clone_status(voice_id: int, session: AsyncSession = Depends(get_sessio
     """查询克隆状态（千问审核中时前端会轮询这个）。"""
     profile = await voice_service.get_profile(session, voice_id)
     updated = await voice_service.refresh_clone_status(session, profile)
+    return await _out(session, updated)
+
+
+@router.post("/voices/{voice_id}/design", response_model=VoiceOut)
+async def design_voice(
+    voice_id: int,
+    payload: VoiceDesignIn,
+    session: AsyncSession = Depends(get_session),
+) -> VoiceOut:
+    """用提示词设计音色（千问 voice-enrollment / MiniMax voice_design）。
+
+    创建音色免费；返回的预览音频可能计费，已按 `voice_design_preview` 记账。
+    """
+    profile = await voice_service.get_profile(session, voice_id)
+    updated = await voice_service.design(
+        session,
+        profile,
+        prompt=payload.prompt,
+        preview_text=payload.preview_text,
+    )
     return await _out(session, updated)
 
 

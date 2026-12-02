@@ -572,6 +572,9 @@ class VoiceProfile(Base):
     clone_ref_text: Mapped[str] = mapped_column(Text, default="")
     clone_status: Mapped[str] = mapped_column(String(12), default="")
     clone_voice_id: Mapped[str] = mapped_column(String(128), default="")
+    # 文生音色（提示词设计）——与克隆分开记录
+    design_prompt: Mapped[str] = mapped_column(Text, default="")
+    design_status: Mapped[str] = mapped_column(String(12), default="")
     preview_path: Mapped[str] = mapped_column(String(300), default="")
     is_default: Mapped[bool] = mapped_column(Boolean, default=False)
     sort: Mapped[int] = mapped_column(Integer, default=0)

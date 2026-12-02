@@ -546,7 +546,67 @@ async def refresh_clone_status(session: AsyncSession, profile: VoiceProfile) -> 
     return profile
 
 
-# --------------------------------------------------------------------------- #
+async def design(
+    session: AsyncSession,
+    profile: VoiceProfile,
+    *,
+    prompt: str,
+    preview_text: str,
+) -> VoiceProfile:
+    """用提示词设计音色（千问 voice-enrollment / MiniMax voice_design）。"""
+    provider = await provider_of(session, profile)
+    if provider is None:
+        raise AppError(
+            ErrorCode.VOICE_DESIGN_UNSUPPORTED,
+            "Edge 音色不支持提示词设计，请先选一个千问 / MiniMax 供应商。",
+            status_code=400,
+        )
+    spec = spec_of(provider)
+    if not tts_provider.supports_design(spec):
+        raise AppError(
+            ErrorCode.VOICE_DESIGN_UNSUPPORTED,
+            "这家 TTS 不支持提示词设计音色（目前只有千问与 MiniMax）。",
+            status_code=400,
+        )
+    await budget.ensure_allowed(
+        session, capability="tts", provider=provider, book_id=profile.book_id, action="voice_design"
+    )
+
+    target_model = (profile.target_model or spec.model).strip()
+    result = await tts_provider.design(
+        spec,
+        prompt=prompt,
+        preview_text=preview_text,
+        prefix=profile.name,
+        target_model=target_model,
+    )
+
+    target_dir = paths.audio_dir() / str(profile.book_id) / "voice"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    extension = media_extension(result.content_type)
+    target = target_dir / f"design-{profile.id}{extension}"
+    target.write_bytes(result.audio)
+
+    profile.voice_id = result.voice_id
+    profile.target_model = result.target_model or target_model
+    profile.design_prompt = prompt[:2000]
+    profile.design_status = "ok"
+    profile.preview_path = paths.rel_to_data(target)
+    await session.commit()
+    await session.refresh(profile)
+    await usage.record_tts(
+        session,
+        provider,
+        chars=len(preview_text),
+        action="voice_design_preview",
+        book_id=profile.book_id,
+        ref_type="voice",
+        ref_id=profile.id,
+        note=result.detail or "音色设计预览",
+    )
+    return profile
+
+
 # 说话人识别（尽力而为，可逐句手动纠正）
 # --------------------------------------------------------------------------- #
 _SPEECH_VERBS = "说道问答喊叫笑骂嘟囔低声道"

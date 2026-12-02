@@ -280,6 +280,65 @@ async def test_dashscope_clone_returns_deploying(monkeypatch):
     assert result.voice_id.startswith("qwen-audio")
 
 
+async def test_dashscope_design_returns_voice_and_preview(monkeypatch):
+    audio = _wav()
+    seen: dict = {}
+
+    async def fake_json(spec, method, url, **kwargs):
+        seen["url"] = url
+        seen["json"] = kwargs["json"]
+        return {
+            "output": {
+                "voice_id": "qwen-audio-3.1-tts-flash-vd-demo-abc",
+                "target_model": "qwen-audio-3.1-tts-flash",
+                "preview_audio": {
+                    "data": base64.b64encode(audio).decode(),
+                    "response_format": "wav",
+                },
+            }
+        }
+
+    monkeypatch.setattr(tts, "request_json", fake_json)
+    result = await tts.design(
+        _spec("dashscope"),
+        prompt="低沉有磁性的中年男声",
+        preview_text="各位听众朋友，大家好，欢迎收听本期节目。",
+        prefix="demo",
+        target_model="qwen-audio-3.1-tts-flash",
+    )
+
+    assert result.voice_id.endswith("-vd-demo-abc")
+    assert result.audio == audio
+    assert result.content_type == "audio/wav"
+    assert seen["url"].endswith("/services/audio/tts/customization")
+    assert seen["json"]["input"]["action"] == "create_voice"
+    assert seen["json"]["input"]["voice_prompt"] == "低沉有磁性的中年男声"
+
+
+async def test_minimax_design_decodes_hex_preview(monkeypatch):
+    audio = _wav()
+
+    async def fake_json(spec, method, url, **kwargs):
+        assert url.endswith("/voice_design")
+        assert kwargs["json"]["prompt"] == "温暖的成年女声"
+        return {
+            "voice_id": "ttv-voice-20261202-abc",
+            "trial_audio": audio.hex(),
+            "base_resp": {"status_code": 0, "status_msg": "success"},
+        }
+
+    monkeypatch.setattr(tts, "request_json", fake_json)
+    result = await tts.design(
+        _spec("minimax"),
+        prompt="温暖的成年女声",
+        preview_text="欢迎收听今天的节目。",
+        prefix="demo",
+    )
+    assert result.voice_id == "ttv-voice-20261202-abc"
+    assert result.audio == audio
+    assert result.target_model == "unit-model"
+
+
 async def test_minimax_clone_uploads_then_binds(monkeypatch):
     uploaded: dict = {}
 

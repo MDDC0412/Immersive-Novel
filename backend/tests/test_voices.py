@@ -15,7 +15,7 @@ from app.core.errors import AppError, ErrorCode
 from app.db.models import Book, Budget, Entity, Provider, UsageEvent, Utterance, VoiceProfile
 from app.db.session import SessionLocal, init_db
 from app.providers import tts as tts_provider
-from app.providers.tts import CloneResult
+from app.providers.tts import CloneResult, DesignResult
 from app.services import budget
 from app.services.tts import voices as voice_service
 
@@ -365,6 +365,46 @@ def test_edge_voice_list_has_cantonese_pair():
 
     ids = {voice_id for voice_id, _ in EDGE_VOICES}
     assert {"zh-HK-WanLungNeural", "zh-HK-HiuMaanNeural"} <= ids
+
+
+async def test_design_updates_profile_and_preview(monkeypatch):
+    await init_db()
+    async with SessionLocal() as session:
+        book = await _book(session)
+        provider = await _tts_provider(session)
+        profile = await voice_service.create_profile(
+            session,
+            book.id,
+            name="设计音色",
+            role="narrator",
+            provider_id=provider.id,
+            voice_id="",
+        )
+
+        async def fake_design(
+            spec, *, prompt, preview_text, prefix, target_model="", language="zh"
+        ):
+            del spec, prompt, preview_text, prefix, target_model, language
+            return DesignResult(
+                voice_id="ttv-designed-1",
+                audio=b"ID3-fake-mp3",
+                content_type="audio/mpeg",
+                target_model="speech-unit",
+                detail="预览已生成",
+            )
+
+        monkeypatch.setattr(tts_provider, "design", fake_design)
+        updated = await voice_service.design(
+            session,
+            profile,
+            prompt="低沉有磁性的中年男声",
+            preview_text="各位听众朋友，大家好，欢迎收听本期节目。",
+        )
+
+        assert updated.voice_id == "ttv-designed-1"
+        assert updated.design_status == "ok"
+        assert updated.design_prompt == "低沉有磁性的中年男声"
+        assert updated.preview_path
 
 
 async def test_browser_voice_profile_never_goes_to_server_synthesis():

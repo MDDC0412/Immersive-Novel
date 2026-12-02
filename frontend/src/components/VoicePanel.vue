@@ -190,6 +190,12 @@ const speechChapter = ref(0);
 const speech = ref<ChapterSpeech | null>(null);
 const speechLoading = ref(false);
 
+const designForm = reactive({
+  prompt: "",
+  preview_text: "各位听众朋友，大家好，欢迎收听本期节目。",
+});
+const designing = ref(false);
+
 const providers = computed(() => list.value?.providers ?? []);
 const edgeVoices = computed(() => list.value?.edge_voices ?? []);
 const selectedProvider = computed(() =>
@@ -287,6 +293,8 @@ function resetForm() {
   form.speed = 1;
   form.pitch = 0;
   form.volume = 1;
+  designForm.prompt = "";
+  designForm.preview_text = "各位听众朋友，大家好，欢迎收听本期节目。";
 }
 
 function openCreate() {
@@ -317,7 +325,42 @@ function openEdit(voice: Voice) {
   form.speed = voice.speed ?? 1;
   form.pitch = voice.pitch ?? 0;
   form.volume = voice.volume ?? 1;
+  designForm.prompt = voice.design_prompt ?? "";
+  designForm.preview_text = "各位听众朋友，大家好，欢迎收听本期节目。";
   dialogOpen.value = true;
+}
+
+async function runDesign() {
+  if (!editing.value) return;
+  if (!designForm.prompt.trim()) {
+    ElMessage.warning("先写一段声音描述，例如「低沉有磁性的中年男声，语速偏慢」");
+    return;
+  }
+  if (!designForm.preview_text.trim()) {
+    ElMessage.warning("试听文本不能为空");
+    return;
+  }
+  designing.value = true;
+  try {
+    const updated = await voicesApi.design(editing.value.id, {
+      prompt: designForm.prompt.trim(),
+      preview_text: designForm.preview_text.trim(),
+    });
+    editing.value = updated;
+    form.voice_id = updated.voice_id;
+    form.target_model = updated.target_model;
+    if (updated.preview_url) {
+      const audio = new Audio(`${updated.preview_url}?t=${Date.now()}`);
+      void audio.play().catch(() => undefined);
+    }
+    designForm.prompt = updated.design_prompt || designForm.prompt;
+    ElMessage.success("音色已生成，正在播放预览");
+    await load();
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : "音色设计失败");
+  } finally {
+    designing.value = false;
+  }
 }
 
 /** 在合并音色列表里选中浏览器音色时，供应商也跟着切到「浏览器本机」。 */
@@ -860,6 +903,33 @@ onBeforeUnmount(() => {
             </template>
             <p v-else class="vp-inline-tip">先保存这个音色，再点卡片上的「克隆」上传参考音频。</p>
           </el-form-item>
+          <el-form-item v-if="selectedProvider?.can_design" label="提示词设计">
+            <template v-if="editing">
+              <el-input
+                v-model="designForm.prompt"
+                class="vp-design-input"
+                type="textarea"
+                :rows="3"
+                maxlength="500"
+                show-word-limit
+                placeholder="例如：低沉有磁性的中年男声，语速偏慢，吐字清晰，适合纪录片解说"
+              />
+              <el-input
+                v-model="designForm.preview_text"
+                class="vp-design-input"
+                maxlength="500"
+                show-word-limit
+                placeholder="试听文本（千问要求 15–200 字）"
+              />
+              <button type="button" class="ghost" :disabled="designing" @click="runDesign">
+                {{ designing ? "生成中…" : "生成音色并试听" }}
+              </button>
+              <p class="vp-inline-tip">
+                千问需要 qwen-audio-3.1 / CosyVoice；MiniMax 直接用。创建音色免费，预览音频可能计费。
+              </p>
+            </template>
+            <p v-else class="vp-inline-tip">先保存这个音色，再回来用提示词生成。</p>
+          </el-form-item>
         </template>
         <el-form-item label="语速">
           <el-slider v-model="form.speed" :min="0.5" :max="2" :step="0.05" show-input />
@@ -1087,6 +1157,10 @@ onBeforeUnmount(() => {
   color: var(--fg-3);
   font-size: 11px;
   line-height: 1.6;
+}
+.vp-design-input {
+  width: 100%;
+  margin-bottom: var(--sp-2);
 }
 
 .vp-grid {

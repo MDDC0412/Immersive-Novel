@@ -368,6 +368,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/voices/{voice_id}/design": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Design Voice
+         * @description 用提示词设计音色（千问 voice-enrollment / MiniMax voice_design）。
+         *
+         *     创建音色免费；返回的预览音频可能计费，已按 `voice_design_preview` 记账。
+         */
+        post: operations["design_voice_api_voices__voice_id__design_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/voices/{voice_id}/preview": {
         parameters: {
             query?: never;
@@ -3585,6 +3607,16 @@ export interface components {
              */
             volume: number;
         };
+        /**
+         * VoiceDesignIn
+         * @description 提示词设计音色：千问 500 字描述 / 15–200 字试听；MiniMax 500 字试听。
+         */
+        VoiceDesignIn: {
+            /** Prompt */
+            prompt: string;
+            /** Preview Text */
+            preview_text: string;
+        };
         /** VoiceListOut */
         VoiceListOut: {
             /** Book Id */
@@ -3680,6 +3712,16 @@ export interface components {
              */
             clone_voice_id: string;
             /**
+             * Design Prompt
+             * @default
+             */
+            design_prompt: string;
+            /**
+             * Design Status
+             * @default
+             */
+            design_status: string;
+            /**
              * Has Clone Sample
              * @default false
              */
@@ -3689,6 +3731,11 @@ export interface components {
              * @default false
              */
             can_clone: boolean;
+            /**
+             * Can Design
+             * @default false
+             */
+            can_design: boolean;
             /** Preview Url */
             preview_url?: string | null;
             /**
@@ -3722,6 +3769,11 @@ export interface components {
              * @default false
              */
             can_clone: boolean;
+            /**
+             * Can Design
+             * @default false
+             */
+            can_design: boolean;
             /**
              * Cost Class
              * @default unknown
@@ -4587,6 +4639,41 @@ export interface operations {
         requestBody: {
             content: {
                 "multipart/form-data": components["schemas"]["Body_clone_voice_api_voices__voice_id__clone_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    design_voice_api_voices__voice_id__design_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                voice_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoiceDesignIn"];
             };
         };
         responses: {

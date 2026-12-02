@@ -63,6 +63,17 @@ class CloneResult:
     detail: str = ""
 
 
+@dataclass(slots=True)
+class DesignResult:
+    """文生音色（voice design）返回：音色 ID + 预览音频。"""
+
+    voice_id: str
+    audio: bytes
+    content_type: str
+    target_model: str = ""
+    detail: str = ""
+
+
 # --------------------------------------------------------------------------- #
 # 文本切分 / 音频拼接 / 时长
 # --------------------------------------------------------------------------- #
@@ -517,10 +528,171 @@ def supports_clone(spec: ProviderSpec) -> bool:
     return spec.protocol in CLONE_PROTOCOLS
 
 
+def supports_design(spec: ProviderSpec) -> bool:
+    """文生音色：千问 voice-enrollment / MiniMax voice_design。"""
+    return spec.protocol in ("dashscope", "minimax")
+
+
 def _sanitize_prefix(name: str) -> str:
     """千问的 prefix 只允许数字与字母，≤10 个字符。"""
     cleaned = re.sub(r"[^0-9a-zA-Z]", "", name or "")
     return (cleaned or "novel")[:10]
+
+
+async def _dashscope_design(
+    spec: ProviderSpec,
+    *,
+    prompt: str,
+    preview_text: str,
+    prefix: str,
+    target_model: str,
+    language: str,
+) -> DesignResult:
+    payload = await request_json(
+        replace(spec, timeout=TTS_TIMEOUT),
+        "POST",
+        f"{spec.root}/services/audio/tts/customization",
+        json={
+            "model": "voice-enrollment",
+            "input": {
+                "action": "create_voice",
+                "target_model": target_model,
+                "voice_prompt": prompt,
+                "preview_text": preview_text,
+                "prefix": prefix,
+                "language_hints": [language or "zh"],
+            },
+            "parameters": {"sample_rate": 24000, "response_format": "wav"},
+        },
+        attempts=1,
+    )
+    if not isinstance(payload, dict):
+        raise AppError(
+            ErrorCode.PROVIDER_BAD_RESPONSE,
+            "千问音色设计返回结构看不懂。",
+            status_code=502,
+        )
+    if int(payload.get("status_code") or 200) >= 400 or payload.get("code"):
+        raise AppError(
+            ErrorCode.PROVIDER_BAD_RESPONSE,
+            f"千问音色设计被拒绝：{payload.get('message') or payload.get('code')}",
+            status_code=502,
+            detail={"response": str(payload)[:300]},
+        )
+    output = payload.get("output") or {}
+    voice_id = output.get("voice_id")
+    preview = output.get("preview_audio") or {}
+    data = preview.get("data")
+    if not isinstance(voice_id, str) or not voice_id or not isinstance(data, str) or not data:
+        raise AppError(
+            ErrorCode.PROVIDER_BAD_RESPONSE,
+            "千问音色设计没有返回音色 ID 或预览音频。",
+            status_code=502,
+            detail={"response": str(payload)[:300]},
+        )
+    audio = _decode_base64(data)
+    fmt = str(preview.get("response_format") or "wav").lower()
+    content_type = "audio/wav" if fmt == "wav" else "audio/mpeg" if fmt == "mp3" else "audio/wav"
+    return DesignResult(
+        voice_id=voice_id,
+        audio=audio,
+        content_type=content_type,
+        target_model=str(output.get("target_model") or target_model),
+        detail="预览已生成，创建音色本身不收费",
+    )
+
+
+async def _minimax_design(
+    spec: ProviderSpec,
+    *,
+    prompt: str,
+    preview_text: str,
+) -> DesignResult:
+    payload = await request_json(
+        replace(spec, timeout=TTS_TIMEOUT),
+        "POST",
+        f"{spec.root}/voice_design",
+        json={"prompt": prompt, "preview_text": preview_text},
+        attempts=1,
+    )
+    if not isinstance(payload, dict):
+        raise AppError(
+            ErrorCode.PROVIDER_BAD_RESPONSE,
+            "MiniMax 音色设计返回结构看不懂。",
+            status_code=502,
+        )
+    base_resp = payload.get("base_resp") or {}
+    if int(base_resp.get("status_code") or 0) != 0:
+        raise AppError(
+            ErrorCode.PROVIDER_BAD_RESPONSE,
+            f"MiniMax 音色设计被拒绝：{base_resp.get('status_msg') or base_resp.get('status_code')}",
+            status_code=502,
+            detail={"response": str(payload)[:300]},
+        )
+    voice_id = payload.get("voice_id")
+    trial = payload.get("trial_audio")
+    if not isinstance(voice_id, str) or not voice_id or not isinstance(trial, str) or not trial:
+        raise AppError(
+            ErrorCode.PROVIDER_BAD_RESPONSE,
+            "MiniMax 音色设计没有返回音色 ID 或试听音频。",
+            status_code=502,
+            detail={"response": str(payload)[:300]},
+        )
+    try:
+        audio = binascii.unhexlify(trial)
+    except (binascii.Error, ValueError) as exc:
+        raise AppError(
+            ErrorCode.PROVIDER_BAD_RESPONSE,
+            "MiniMax 试听音频不是合法的 hex。",
+            status_code=502,
+        ) from exc
+    return DesignResult(
+        voice_id=voice_id,
+        audio=audio,
+        content_type=_media_type(audio),
+        target_model=spec.model,
+        detail="预览已生成；试听按字符计费",
+    )
+
+
+async def design(
+    spec: ProviderSpec,
+    *,
+    prompt: str,
+    preview_text: str,
+    prefix: str,
+    target_model: str = "",
+    language: str = "zh",
+) -> DesignResult:
+    """用自然语言描述生成音色（不是克隆）。只支持千问 / MiniMax。"""
+    prompt = (prompt or "").strip()
+    preview_text = (preview_text or "").strip()
+    if not supports_design(spec):
+        raise AppError(
+            ErrorCode.VOICE_DESIGN_UNSUPPORTED,
+            "这家 TTS 不支持提示词设计音色（目前只有千问与 MiniMax）。",
+            status_code=400,
+        )
+    if not prompt:
+        raise AppError(ErrorCode.BAD_REQUEST, "声音描述不能为空。", status_code=400)
+    if not preview_text:
+        raise AppError(ErrorCode.BAD_REQUEST, "试听文本不能为空。", status_code=400)
+    if spec.protocol == "dashscope":
+        if len(prompt) > 500:
+            raise AppError(ErrorCode.BAD_REQUEST, "千问声音描述最多 500 字。", status_code=400)
+        if not 15 <= len(preview_text) <= 200:
+            raise AppError(ErrorCode.BAD_REQUEST, "千问试听文本要 15–200 字。", status_code=400)
+        return await _dashscope_design(
+            spec,
+            prompt=prompt,
+            preview_text=preview_text,
+            prefix=_sanitize_prefix(prefix),
+            target_model=(target_model or spec.model).strip(),
+            language=language,
+        )
+    if len(preview_text) > 500:
+        raise AppError(ErrorCode.BAD_REQUEST, "MiniMax 试听文本最多 500 字。", status_code=400)
+    return await _minimax_design(spec, prompt=prompt, preview_text=preview_text)
 
 
 async def _dashscope_clone(

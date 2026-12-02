@@ -12,6 +12,7 @@ export type UtteranceOut = components["schemas"]["UtteranceOut"];
 export type UtteranceUpdate = components["schemas"]["UtteranceUpdate"];
 export type SpeechPrefetchIn = components["schemas"]["SpeechPrefetchIn"];
 export type SpeechPrefetchOut = components["schemas"]["SpeechPrefetchOut"];
+export type VoiceDesignIn = components["schemas"]["VoiceDesignIn"];
 
 export const voicesApi = {
   list: (bookId: number) => getJson<VoiceList>(`/api/books/${bookId}/voices`),
@@ -29,6 +30,10 @@ export const voicesApi = {
     return postForm<Voice>(`/api/voices/${voiceId}/clone`, form);
   },
   cloneStatus: (voiceId: number) => getJson<Voice>(`/api/voices/${voiceId}/clone`),
+
+  /** 提示词设计音色（千问 / MiniMax）；返回带 preview_url 的档案。 */
+  design: (voiceId: number, body: VoiceDesignIn) =>
+    postJson<Voice>(`/api/voices/${voiceId}/design`, body),
 
   /** 试听会计费；返回值里带 cost，界面必须显示。 */
   preview: (voiceId: number, text = "") =>

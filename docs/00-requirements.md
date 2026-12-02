@@ -161,8 +161,8 @@
   - MiniMax：`POST {base}/voice_design`，传 `prompt` + `preview_text`；返回 `voice_id` +
     hex 试听音频。
   - 创建音色本身免费；预览合成可能计费，按 `voice_design_preview` 记一笔 TTS 用量。
-  - **模型前提**：千问必须用 `qwen-audio-3.1-*` 或 `cosyvoice-v3.x`，3.0 系列不支持；
-    应用不预置模型，用户换模型后即可用。
+  - **模型前提以供应商当前文档为准**：Qwen-Audio-TTS 系列（3.0 / 3.1）与 CosyVoice 支持
+    音色复刻/设计；Qwen3-TTS 只支持系统音色。应用不硬编码模型白名单，上游拒绝时原样报错。
 - 降级阶梯：付费 TTS → 本地大模型 → 本地轻量（Qwen3-TTS 0.6B GGUF，CPU 可跑）→ **Edge-TTS（内置默认）** → 浏览器 speechSynthesis。
 
 ### 3.9 插图

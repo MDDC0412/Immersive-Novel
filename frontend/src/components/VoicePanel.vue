@@ -925,7 +925,7 @@ onBeforeUnmount(() => {
                 {{ designing ? "生成中…" : "生成音色并试听" }}
               </button>
               <p class="vp-inline-tip">
-                千问需要 qwen-audio-3.1 / CosyVoice；MiniMax 直接用。创建音色免费，预览音频可能计费。
+                以当前供应商文档为准；创建音色免费，预览音频可能计费。若上游拒绝，会显示供应商原始错误。
               </p>
             </template>
             <p v-else class="vp-inline-tip">先保存这个音色，再回来用提示词生成。</p>

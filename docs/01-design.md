@@ -555,7 +555,8 @@ utterances(
 | 千问 | `POST {base}/services/audio/tts/customization`，`model=voice-enrollment`、`action=create_voice`、`voice_prompt`、`preview_text`、`target_model`、`prefix` | `output.voice_id` + `preview_audio.data`（Base64 wav）；创建免费，预览可能计费 |
 | MiniMax | `POST {base}/voice_design`，`prompt` + `preview_text` | `voice_id` + `trial_audio`（hex）；预览按字符计费 |
 
-- 千问要求 `qwen-audio-3.1-*` 或 `cosyvoice-v3.x`，3.0 系列不支持；模型只校验格式，不做硬编码。
+- 千问 Qwen-Audio-TTS（3.0 / 3.1）与 CosyVoice 的当前文档都支持自定义音色；Qwen3-TTS 只支持系统音色。
+  应用不硬编码模型白名单，`target_model` 由用户配置，上游拒绝时原样返回错误。
 - 设计结果写 `voice_profiles.voice_id / design_prompt / design_status / preview_path`；
   预览按 `voice_design_preview` 记 TTS 用量。
 - 千问试听文本 15–200 字，声音描述 ≤500 字；MiniMax 试听 ≤500 字。

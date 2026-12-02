@@ -479,6 +479,12 @@ async function onCloneFile(event: Event) {
   if (!file || !target) return;
   try {
     const updated = await voicesApi.clone(target.id, file);
+    // 如果克隆是从编辑弹窗发起的，把返回的 voice_id 回填到表单，避免用户再手填
+    if (editing.value?.id === updated.id) {
+      editing.value = updated;
+      form.voice_id = updated.voice_id;
+      form.target_model = updated.target_model;
+    }
     ElMessage.success(
       updated.clone_status === "ok"
         ? "克隆完成，可直接使用"
@@ -488,6 +494,10 @@ async function onCloneFile(event: Event) {
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : "克隆失败");
   }
+}
+
+function cloneEditing() {
+  if (editing.value) pickClone(editing.value);
 }
 
 async function checkClone(voice: Voice) {
@@ -837,6 +847,18 @@ onBeforeUnmount(() => {
               v-model="form.target_model"
               placeholder="克隆音色必填（千问要求与合成模型一致）"
             />
+          </el-form-item>
+          <el-form-item v-if="selectedProvider?.can_clone" label="克隆音色">
+            <template v-if="editing">
+              <button type="button" class="ghost" @click="cloneEditing">上传参考音频</button>
+              <span v-if="editing.clone_status" class="vp-inline-tip">
+                状态：{{ editing.clone_status === "ok" ? "可用" : editing.clone_status === "deploying" ? "审核中" : "失败" }}
+              </span>
+              <p class="vp-inline-tip">
+                支持 mp3 / wav / m4a，≤10 MB；千问是异步审核，保存后可在卡片上「查询状态」。
+              </p>
+            </template>
+            <p v-else class="vp-inline-tip">先保存这个音色，再点卡片上的「克隆」上传参考音频。</p>
           </el-form-item>
         </template>
         <el-form-item label="语速">

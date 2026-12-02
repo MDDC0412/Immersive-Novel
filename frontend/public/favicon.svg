@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="沉浸式小说">
+  <rect width="64" height="64" rx="14" fill="#f2ece1"/>
+  <!-- 摊开的书：左页 -->
+  <path d="M13 17c6-2.6 12.4-3 19-1.2v31.4c-6.6-1.8-13-1.4-19 1.2V17Z" fill="#31485a"/>
+  <!-- 右页（略浅，做出纸面转折） -->
+  <path d="M51 17c-6-2.6-12.4-3-19-1.2v31.4c6.6-1.8 13-1.4 19 1.2V17Z" fill="#4a6577"/>
+  <!-- 书脊 -->
+  <path d="M32 15.8v31.4" stroke="#f2ece1" stroke-width="2.2" stroke-linecap="round"/>
+  <!-- 朱印 -->
+  <circle cx="45" cy="20" r="5.2" fill="#a8412a"/>
+  <path d="M43 17.4v5.2M47 17.4v5.2M43 20h4" stroke="#f2ece1" stroke-width="1.3" stroke-linecap="round"/>
+</svg>

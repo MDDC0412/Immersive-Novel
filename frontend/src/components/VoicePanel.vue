@@ -69,6 +69,8 @@ const prefetchForm = reactive({
   next_n: 1,
   chapter_from: 0,
   chapter_to: 0,
+  // 同时发给 TTS 的句子数：每句仍是独立音频，句级高亮/拖动不受影响
+  concurrency: 3,
 });
 const strongOpen = ref(false);
 const pendingPrefetch = ref<SpeechPrefetchIn | null>(null);
@@ -580,6 +582,7 @@ async function openPrefetch() {
   prefetchForm.next_n = 1;
   prefetchForm.chapter_from = currentIdx.value;
   prefetchForm.chapter_to = currentIdx.value;
+  prefetchForm.concurrency = 3;
   prefetchOpen.value = true;
   prefetchLoading.value = true;
   budgetKnown.value = false;
@@ -612,6 +615,7 @@ async function submitPrefetch() {
     chapter_from: prefetchForm.chapter_from,
     chapter_to: prefetchForm.chapter_to,
     risk_ack: "",
+    concurrency: prefetchForm.concurrency,
   };
   if (planned.value.length > 5) {
     pendingPrefetch.value = body;
@@ -1007,6 +1011,18 @@ onBeforeUnmount(() => {
           <el-input-number v-model="prefetchForm.chapter_from" :min="0" />
           <span class="vp-range-sep">→</span>
           <el-input-number v-model="prefetchForm.chapter_to" :min="0" />
+        </el-form-item>
+        <el-form-item label="并发">
+          <el-radio-group v-model="prefetchForm.concurrency">
+            <el-radio-button :value="1">1 路</el-radio-button>
+            <el-radio-button :value="2">2 路</el-radio-button>
+            <el-radio-button :value="3">3 路（推荐）</el-radio-button>
+            <el-radio-button :value="4">4 路</el-radio-button>
+          </el-radio-group>
+          <p class="vp-inline-tip">
+            同时发给 TTS 的句子数，用来把等待时间叠起来；每句仍是独立音频，句级高亮、拖动、逐句纠正都不受影响。
+            上游 429 限流时调到 1–2 路。
+          </p>
         </el-form-item>
         <p class="vp-plan">
           将生成 <b>{{ planned.length }}</b> 章 / 约

@@ -3635,6 +3635,11 @@ export interface components {
              * @default
              */
             risk_ack: string;
+            /**
+             * Concurrency
+             * @default 3
+             */
+            concurrency: number;
         };
         /** SpeechPrefetchOut */
         SpeechPrefetchOut: {

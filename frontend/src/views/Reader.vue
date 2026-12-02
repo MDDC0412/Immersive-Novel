@@ -304,6 +304,7 @@ async function pregenerateChapter() {
       chapter_from: chapter.idx,
       chapter_to: chapter.idx,
       risk_ack: "",
+      concurrency: 3,
     });
     if (!result.enqueued) {
       prefetching.value = false;

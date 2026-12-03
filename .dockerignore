@@ -1,0 +1,22 @@
+# 后端镜像的构建上下文是仓库根（requirements.txt 在根目录）。
+# 只把明显用不到的东西排掉，别用 `*` 全排除——目录被排除后子项不容易再放行。
+.git
+.github
+data
+docs
+design
+frontend
+backend/tests
+TestNovel
+.codegraph
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.venv
+*.log
+*.md
+.env
+.env.*
+AGENTS.md

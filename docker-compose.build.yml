@@ -3,7 +3,9 @@ services:
   backend:
     image: immersive-novel-backend:local
     build:
-      context: ./backend
+      # 上下文必须是仓库根：requirements.txt 在根目录，Dockerfile 在 backend/
+      context: .
+      dockerfile: backend/Dockerfile
 
   frontend:
     image: immersive-novel-frontend:local

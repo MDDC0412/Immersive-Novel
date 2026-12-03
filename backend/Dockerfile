@@ -9,11 +9,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# 先装依赖，利用层缓存
+# 先装依赖，利用层缓存（构建上下文是仓库根，依赖清单在根目录）
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app ./app
+COPY backend/app ./app
 
 # 数据目录挂载点
 RUN mkdir -p /app/data

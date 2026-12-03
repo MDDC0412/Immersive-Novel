@@ -250,6 +250,17 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 
 容器里同样是**单进程** uvicorn；数据通过卷映射到 `./data`。
 
+构建说明：
+
+- 后端镜像的**构建上下文是仓库根**（`requirements.txt` 在根目录，Dockerfile 在 `backend/`），
+  所以必须在仓库根执行上面的命令；根目录的 `.dockerignore` 已把前端、文档、`data/` 排除掉。
+- 前端镜像用 **npm**（`package-lock.json`）构建，不依赖 pnpm。
+
+> **口令哈希里的 `$` 要转义。** 用 bcrypt 生成的口令哈希形如 `$2b$12$xxxx...`，
+> 而 docker compose 会把 `.env` 里的 `$xxx` 当成变量插值（表现为
+> `The "xxx" variable is not set` 警告，且哈希被改坏导致口令永远不对）。
+> 在 `.env` 里把每个 `$` 写成 `$$` 即可，例如 `APP_ACCESS_PASSWORD_HASH=$$2b$$12$$xxxx...`。
+
 ---
 
 ## 已知限制

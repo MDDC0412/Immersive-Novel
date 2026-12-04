@@ -91,4 +91,27 @@ h1 {
 .manage-tabs {
   margin-top: var(--sp-4);
 }
+
+/* 手机：留白收一档，页眉与工具条各自换行（与 app.css 的断点保持一致） */
+@media (max-width: 720px) {
+  .manage-view {
+    padding: var(--sp-4) var(--sp-4) var(--sp-6);
+  }
+  .manage-view .page-head {
+    flex-wrap: wrap;
+    gap: var(--sp-3);
+  }
+  .manage-view .page-head .tools {
+    flex-wrap: wrap;
+    width: 100%;
+    margin: 0;
+  }
+  h1 {
+    font-size: 2rem;
+  }
+  /* 三个页签在 360px 屏上放得下，别让它横滑 */
+  .manage-tabs .el-tabs__header {
+    margin-bottom: var(--sp-2);
+  }
+}
 </style>

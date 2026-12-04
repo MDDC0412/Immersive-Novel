@@ -83,4 +83,24 @@ h1 {
   display: flex;
   gap: var(--sp-2);
 }
+
+/* 手机：留白收一档，页眉与工具条各自换行（与 app.css 的断点保持一致） */
+@media (max-width: 720px) {
+  .voices-view {
+    padding: var(--sp-4) var(--sp-4) var(--sp-6);
+  }
+  .voices-view .page-head {
+    flex-wrap: wrap;
+    gap: var(--sp-3);
+    margin-bottom: var(--sp-4);
+  }
+  .voices-view .page-head .tools {
+    flex-wrap: wrap;
+    width: 100%;
+    margin: 0;
+  }
+  h1 {
+    font-size: 2rem;
+  }
+}
 </style>

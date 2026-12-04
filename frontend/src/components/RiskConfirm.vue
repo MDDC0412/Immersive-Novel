@@ -153,4 +153,23 @@ function confirm() {
   color: var(--bg);
   cursor: pointer;
 }
+
+/* 手机：内边距收一档；内容比屏幕高时要能滚（grid 居中会裁掉顶部） */
+@media (max-width: 720px) {
+  .rc-mask {
+    padding: var(--sp-3);
+    overflow-y: auto;
+  }
+  .rc-box {
+    margin: auto;
+    padding: var(--sp-4);
+  }
+  .rc-actions {
+    margin-top: var(--sp-4);
+  }
+  .rc-actions > button {
+    flex: 1;
+    min-height: 44px;
+  }
+}
 </style>

@@ -54,6 +54,14 @@
   --z-chrome: 4;
   --z-player: 5;
   --z-overlay: 20;
+
+  /* ---- 安全区（刘海 / 底部横条）----
+     只有 index.html 里 viewport-fit=cover 时 env() 才非 0；
+     取不到就退回 0px，桌面端自动无感。 */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
 }
 
 /* ============ 阅读态：素笺 ============ */
@@ -126,6 +134,12 @@ body {
   height: 100%;
 }
 
+/* iOS 横屏会擅自放大正文字号；关掉，排版尺度只由 tokens 决定 */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 body {
   margin: 0;
   background: var(--bg);
@@ -158,6 +172,17 @@ body {
   * {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* ============ 小屏（≤480px）的令牌微调 ============
+   10px / 11px 在桌面上是「脚注」，在手机上等于看不清。
+   只放大两个界面字号，正文（--fs-body-*）不动——那是读者自己用「A」调的。
+   断点与 app.css 保持一致，改一处要改两处。 */
+@media (max-width: 480px) {
+  :root {
+    --fs-ui: 12px;
+    --fs-micro: 11px;
   }
 }
 

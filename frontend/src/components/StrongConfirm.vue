@@ -202,4 +202,27 @@ function confirm() {
   color: var(--bg);
   cursor: pointer;
 }
+
+/* 手机：内边距收一档；内容比屏幕高时要能滚（grid 居中会把顶部裁掉，
+   用 margin:auto 居中才能滚到第一行） */
+@media (max-width: 720px) {
+  .sc-mask {
+    padding: var(--sp-3);
+    overflow-y: auto;
+  }
+  .sc-box {
+    margin: auto;
+    padding: var(--sp-4);
+  }
+  .sc-details {
+    padding-left: var(--sp-4);
+  }
+  .sc-actions {
+    margin-top: var(--sp-4);
+  }
+  .sc-actions > button {
+    flex: 1;
+    min-height: 44px;
+  }
+}
 </style>

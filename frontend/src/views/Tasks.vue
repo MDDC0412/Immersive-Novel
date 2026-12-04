@@ -587,4 +587,35 @@ h1 {
   color: var(--fg-3);
   text-align: center;
 }
+
+/* 手机：留白收一档；筛选条三个按钮 + 类型下拉在一行放不下，改成两行
+   （与 app.css 的断点保持一致） */
+@media (max-width: 720px) {
+  .tasks-view {
+    padding: var(--sp-4) var(--sp-4) var(--sp-6);
+  }
+  .tasks-view .page-head {
+    flex-wrap: wrap;
+    gap: var(--sp-3);
+  }
+  /* 工具条单独占一行、左对齐——不能继承上面对齐方式去挤到右边 */
+  .tasks-view .page-head .tools {
+    flex-wrap: wrap;
+    width: 100%;
+    margin: 0;
+  }
+  h1 {
+    font-size: 2rem;
+  }
+  .tk-filter {
+    flex-wrap: wrap;
+  }
+  .tk-kind-filter {
+    width: 100%;
+    margin-left: 0;
+  }
+  .tk-card {
+    padding: var(--sp-3);
+  }
+}
 </style>

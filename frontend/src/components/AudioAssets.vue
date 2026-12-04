@@ -506,4 +506,32 @@ onMounted(() => void load());
 .aa-table .aa-empty {
   padding: var(--sp-3);
 }
+
+/* 窄屏：搜索框与操作按钮各占一行，勾选条允许换行。
+   断点用 900 而不是 720，理由同 BudgetPanel（内容溢出会撑大 innerWidth）；
+   表格横滑与 nowrap 由 app.css 的「宽表」一节统一提供。 */
+@media (max-width: 900px) {
+  .aa-head {
+    flex-wrap: wrap;
+  }
+  .aa-actions {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+  .aa-search {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+  }
+  .aa-row-tools {
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+  }
+  .aa-chapter-head {
+    padding: var(--sp-2);
+  }
+  .aa-text {
+    max-width: 220px;
+  }
+}
 </style>

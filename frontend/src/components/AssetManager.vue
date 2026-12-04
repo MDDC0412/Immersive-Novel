@@ -248,4 +248,19 @@ onMounted(async () => {
   color: var(--fg-3);
   text-align: center;
 }
+
+/* 手机：三个统计块改成一行一个，标题与操作按钮允许换行
+   （断点与 app.css 保持一致） */
+@media (max-width: 720px) {
+  .am-stats {
+    grid-template-columns: 1fr;
+    gap: var(--sp-2);
+  }
+  .am-block-head {
+    flex-wrap: wrap;
+  }
+  .am-actions {
+    flex-wrap: wrap;
+  }
+}
 </style>

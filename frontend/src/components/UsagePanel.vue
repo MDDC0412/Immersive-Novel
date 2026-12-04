@@ -73,7 +73,7 @@ onMounted(() => void load());
 <template>
   <section v-loading="loading" class="up">
     <header class="up-head">
-      <div>
+      <div class="up-intro">
         <h2>用量</h2>
         <p class="up-sub">每次真实调用都会记账；单价是调用当时的快照，之后改价不影响历史。</p>
       </div>
@@ -83,7 +83,7 @@ onMounted(() => void load());
             {{ item.label }}
           </el-radio-button>
         </el-radio-group>
-        <el-select v-model="groupBy" size="small" style="width: 110px" @change="load">
+        <el-select v-model="groupBy" size="small" class="up-group" @change="load">
           <el-option label="按动作" value="action" />
           <el-option label="按能力" value="kind" />
           <el-option label="按模型" value="model" />
@@ -138,6 +138,12 @@ onMounted(() => void load());
   gap: var(--sp-4);
 }
 
+/* 标题块允许被压窄，别把右侧统计控件挤成竖排 */
+.up-intro {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
 .up-head h2 {
   margin: 0;
   font-family: var(--font-kai);
@@ -155,6 +161,13 @@ onMounted(() => void load());
   display: flex;
   align-items: center;
   gap: var(--sp-2);
+}
+
+/* 桌面固定 110px 够用；手机上允许被压窄，免得撑出滚动宽度 */
+.up-group {
+  width: 110px;
+  flex: 0 1 110px;
+  min-width: 0;
 }
 
 .up-total {
@@ -238,5 +251,23 @@ onMounted(() => void load());
   padding: var(--sp-4);
   color: var(--fg-3);
   text-align: center;
+}
+
+/* 窄屏：标题块与统计控件各占一行。
+   断点用 900 而不是 720，理由同 BudgetPanel（内容溢出会撑大 innerWidth）。
+   明细表的横滑与 nowrap 由 app.css 的「宽表」一节统一提供。 */
+@media (max-width: 900px) {
+  .up-head {
+    flex-wrap: wrap;
+    gap: var(--sp-3);
+  }
+  .up-controls {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+  .up-total {
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+  }
 }
 </style>

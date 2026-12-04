@@ -667,7 +667,7 @@ onBeforeUnmount(() => {
     <header class="reader-head">
       <button class="ghost" @click="goShelf">
         <el-icon><ArrowLeft /></el-icon>
-        书架
+        <span class="lbl">书架</span>
       </button>
       <div class="title">
         <b>{{ book?.title ?? "…" }}</b>
@@ -686,11 +686,11 @@ onBeforeUnmount(() => {
         <ChapterNav compact :can-prev="canPrev" :can-next="canNext" @prev="go(-1)" @next="go(1)" />
         <button class="ghost" @click="tocOpen = true">
           <el-icon><Collection /></el-icon>
-          目录
+          <span class="lbl">目录</span>
         </button>
         <button class="ghost" @click="scenesOpen = true">
           <el-icon><Picture /></el-icon>
-          场景
+          <span class="lbl">场景</span>
         </button>
         <button
           class="ghost"
@@ -698,17 +698,23 @@ onBeforeUnmount(() => {
           @click="router.push({ name: 'voices', params: { bookId } })"
         >
           <el-icon><Microphone /></el-icon>
-          音色
+          <span class="lbl">音色</span>
         </button>
-        <button class="ghost" :class="{ on: imageOnly }" @click="toggleImageOnly">
+        <!-- 手机上收进「场景」抽屉（那里有同一个开关），顶栏留给更常用的入口 -->
+        <button
+          class="ghost only-wide"
+          :class="{ on: imageOnly }"
+          title="仅图片背景：打开后用插图当背景，直到下一个钩子换图"
+          @click="toggleImageOnly"
+        >
           <el-icon><View /></el-icon>
-          仅图片背景
+          <span class="lbl">仅图片背景</span>
         </button>
         <button class="ghost" @click="chatOpen = true">
           <el-icon><ChatDotRound /></el-icon>
-          书灵
+          <span class="lbl">书灵</span>
         </button>
-        <button class="ghost" @click="bumpFont">
+        <button class="ghost" title="切换正文字号" @click="bumpFont">
           A{{ fontSize > 19 ? "＋" : "" }}
         </button>
         <button class="ghost" :class="{ on: skin === 'play' }" @click="toggleSkin">
@@ -716,7 +722,7 @@ onBeforeUnmount(() => {
             <Sunny v-if="skin === 'play'" />
             <Moon v-else />
           </el-icon>
-          {{ skin === "read" ? "黑夜" : "白天" }}
+          <span class="lbl">{{ skin === "read" ? "黑夜" : "白天" }}</span>
         </button>
       </div>
     </header>

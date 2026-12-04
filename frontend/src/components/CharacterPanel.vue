@@ -660,4 +660,21 @@ onBeforeUnmount(endHold);
   align-items: center;
   justify-content: center;
 }
+
+/* 手机：角色卡从两列变一列；导入弹窗里的三列名字改两列，否则每个名字只剩两个字宽
+   （断点与 app.css 保持一致） */
+@media (max-width: 720px) {
+  .cards {
+    grid-template-columns: minmax(min(100%, 320px), 1fr);
+  }
+  .import-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .import-head {
+    grid-template-columns: 1fr auto;
+  }
+  .import-head .count {
+    display: none;
+  }
+}
 </style>

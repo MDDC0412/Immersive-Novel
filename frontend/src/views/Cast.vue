@@ -59,4 +59,20 @@ onMounted(async () => {
   margin: 0 auto;
   padding: var(--sp-5);
 }
+
+/* 手机：留白收一档（与 app.css 的断点保持一致） */
+@media (max-width: 720px) {
+  .cast-page .shelf-head,
+  .body {
+    padding: var(--sp-4) var(--sp-4) var(--sp-6);
+  }
+  .cast-page .shelf-head {
+    padding-bottom: var(--sp-3);
+  }
+  .cast-page .shelf-head .tools {
+    flex-wrap: wrap;
+    width: 100%;
+    margin: 0;
+  }
+}
 </style>

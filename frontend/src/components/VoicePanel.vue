@@ -743,7 +743,7 @@ onBeforeUnmount(() => {
 <template>
   <section v-loading="loading" class="vp">
     <header class="vp-head">
-      <div>
+      <div class="vp-intro">
         <h2>音色</h2>
         <p class="vp-sub">
           不限数量、名字随便起；绑定在角色卡上。当前自定义音色 {{ customCount }} 个。
@@ -1189,6 +1189,12 @@ onBeforeUnmount(() => {
   letter-spacing: 0.05em;
 }
 
+/* 标题块允许被压窄，否则它把右边三个按钮挤成竖排汉字 */
+.vp-intro {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
 .vp-sub,
 .vp-hint {
   margin: var(--sp-1) 0 0;
@@ -1234,7 +1240,9 @@ onBeforeUnmount(() => {
 }
 .vp-browser-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  /* min(100%, 360px)：容器比 360px 还窄时（手机）按容器宽排一列，
+     否则 auto-fill 会硬撑出 360px，整页横向滚 */
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
   gap: var(--sp-2);
   max-height: 300px;
   overflow-y: auto;
@@ -1425,5 +1433,39 @@ onBeforeUnmount(() => {
   border-color: var(--accent);
   background: var(--accent);
   color: var(--bg);
+}
+
+/* 窄屏：页眉按钮另起一行，音色卡单列。
+   断点用 900 而不是 720：内容溢出时手机浏览器会把 innerWidth 撑大，
+   ≤720 的规则会因此失效（同 app.css「宽表」一节的说明）。 */
+@media (max-width: 900px) {
+  .vp-head {
+    flex-wrap: wrap;
+    gap: var(--sp-3);
+  }
+  .vp-actions {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+  .vp-browser > header {
+    flex-wrap: wrap;
+    gap: var(--sp-1) var(--sp-2);
+  }
+  /* 逐句纠正的行：句子占满一行，音色下拉另起一行，别横着挤 */
+  .vp-row {
+    flex-wrap: wrap;
+  }
+  .vp-row-text {
+    flex: 1 1 100%;
+    order: 3;
+  }
+  .vp-row-select {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+  }
+  .vp-speech-tools {
+    flex-wrap: wrap;
+  }
 }
 </style>

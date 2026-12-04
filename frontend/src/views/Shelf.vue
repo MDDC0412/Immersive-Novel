@@ -267,9 +267,9 @@ onBeforeUnmount(() => {
       <div class="shelf-head-right">
         <GithubLink />
         <ThemeToggle />
-        <button class="ghost icon-btn" @click="chatOpen = true">
+        <button class="ghost icon-btn" title="书灵：跨书问答" @click="chatOpen = true">
           <el-icon><ChatDotRound /></el-icon>
-          书灵
+          <span class="lbl">书灵</span>
         </button>
         <button
           class="ghost icon-btn"
@@ -277,19 +277,19 @@ onBeforeUnmount(() => {
           @click="router.push({ name: 'providers' })"
         >
           <el-icon><Setting /></el-icon>
-          模型配置
+          <span class="lbl">模型配置</span>
         </button>
         <button class="ghost icon-btn" title="用量与预算" @click="router.push({ name: 'usage' })">
           <el-icon><DataLine /></el-icon>
-          用量
+          <span class="lbl">用量</span>
         </button>
         <button class="ghost icon-btn" title="后台任务与进度" @click="router.push({ name: 'tasks' })">
           <el-icon><Tickets /></el-icon>
-          任务
+          <span class="lbl">任务</span>
         </button>
         <button class="ghost icon-btn" title="提示词与产出物" @click="router.push({ name: 'manage' })">
           <el-icon><Files /></el-icon>
-          管理
+          <span class="lbl">管理</span>
         </button>
       </div>
     </header>

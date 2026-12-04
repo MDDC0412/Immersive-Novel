@@ -17,6 +17,7 @@ const { skin, toggle } = useTheme();
       <Sunny v-if="skin === 'play'" />
       <Moon v-else />
     </el-icon>
-    {{ skin === "read" ? "黑夜" : "白天" }}
+    <!-- .lbl：手机上隐藏文字只留图标（样式在 app.css 移动端一节） -->
+    <span class="lbl">{{ skin === "read" ? "黑夜" : "白天" }}</span>
   </button>
 </template>

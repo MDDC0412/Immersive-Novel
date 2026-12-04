@@ -868,4 +868,33 @@ void loadCharacters();
   font-size: 12px;
   line-height: 1.8;
 }
+
+/* 窄屏：两栏行（说明 + 按钮）改成上下两行。
+   否则按钮被挤成一列竖排汉字（「管理角色卡」会竖着排）；
+   断点用 900 而不是 720，理由同 app.css「宽表」一节（内容溢出会撑大 innerWidth）。 */
+@media (max-width: 900px) {
+  .row-between {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .row-between .row-btn {
+    width: 100%;
+    min-width: 0;
+    justify-content: center;
+  }
+  .row-between > .muted.small {
+    flex: 1 1 100%;
+  }
+  /* 预生成表单：两列字段改一列。注意 .span-2 必须一起复位——
+     单列网格里 `grid-column: span 2` 会撑出第二条隐式轨道，反而更宽。 */
+  .field-grid {
+    grid-template-columns: 1fr;
+  }
+  .span-2 {
+    grid-column: auto;
+  }
+  .actions-row .ghost-btn {
+    flex: 1;
+  }
+}
 </style>

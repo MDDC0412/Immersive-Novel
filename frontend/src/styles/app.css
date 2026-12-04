@@ -1,4 +1,5 @@
-/* 布局与组件样式。所有颜色/字号引用 tokens.css，不写死色值。 */
+/* 布局与组件样式。所有颜色/字号引用 tokens.css，不写死色值。
+   移动端适配集中在文件末尾的「移动端」一节（两个断点 + 一个触屏档）。 */
 
 .app-shell {
   min-height: 100dvh;
@@ -312,6 +313,12 @@ button:disabled {
   font-size: var(--fs-micro);
   color: var(--fg-3);
   letter-spacing: 0.1em;
+  /* 卡片窄的时候让两项各自整体换行，不要出现「13,028,814」和「字」被拆开 */
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.meta span {
+  white-space: nowrap;
 }
 .warn {
   margin-top: var(--sp-2);
@@ -394,6 +401,8 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  /* 按钮里的中文绝不能被挤成竖排（窄屏/挤压时很常见） */
+  white-space: nowrap;
 }
 .ghost .el-icon,
 .ghost svg {
@@ -457,6 +466,7 @@ button:disabled {
   color: var(--fg-2);
   font-size: 12px;
   letter-spacing: 0.14em;
+  white-space: nowrap;
   cursor: pointer;
 }
 .pager button:disabled {
@@ -485,6 +495,7 @@ button:disabled {
   padding: 6px 8px;
   border-radius: var(--radius-sm);
   cursor: pointer;
+  white-space: nowrap;
   transition: border-color var(--dur-fast), color var(--dur-fast);
 }
 .chapter-nav.compact button:not(:disabled):hover {
@@ -2415,3 +2426,418 @@ select option {
   max-width: 132px;
   text-overflow: ellipsis;
 }
+
+/* ==========================================================================
+   移动端适配（手机 / 竖屏平板 / 触屏）
+   --------------------------------------------------------------------------
+   断点只有这几个，别随手再加（改一处要连各组件 scoped 里的同名断点一起看）：
+     (hover: none)   触屏：没有悬停，凡是「悬停才出现」的都得常显，点按目标放到 40px
+     ≤ 1024px        平板与小窗：播放条改两行，控件换行而不是死挤
+     ≤ 900px         宽表横滑、顶栏图标化（放 900 而不是 720 的原因见下）
+     ≤ 720px         手机：单列、抽屉铺满、播放条贴底整宽、书架菜单变底部面板
+     ≤ 480px         小屏手机：再收一档留白（字号令牌的调整在 tokens.css）
+
+   为什么「宽表」这条放在 900：手机浏览器（含 Chrome 移动模拟）在内容横向溢出时
+   会把 innerWidth 撑大，于是「≤720 才生效」的规则刚好失效 → 表格撑宽 → 规则失效，
+   页面卡在 736px 这种半吊子宽度上再也回不来。把会让内容变宽的规则放到 900 才稳。
+
+   为什么单开一节而不是散落各处：手机上坏掉的是同一批东西——留白、
+   触屏可点区、宽表、固定播放条。集中在一处，下次改断点只需改这里。
+   ========================================================================== */
+
+/* ---- 1. 触屏：把「悬停才出现」的东西改成常显 ---- */
+@media (hover: none), (pointer: coarse) {
+  /* 书架卡的「⋯」与消息气泡的「✕」平时是 opacity:0，靠 hover 浮现。
+     触屏没有 hover，等于这个功能不存在。 */
+  .more,
+  .bubble-del {
+    opacity: 1;
+  }
+
+  /* 「仅图片背景」会把顶栏和播放条压到 0.16，鼠标移上去才恢复。
+     触屏没有 hover，压下去就再也回不来——那是沉浸，不是找不到按钮。 */
+  .reader.scene-visible .reader-head,
+  .reader.scene-visible .player {
+    opacity: 1;
+  }
+
+  /* 手指比鼠标粗：可点目标统一抬到 40px 的触控下限 */
+  .ghost,
+  .cite,
+  .toc li,
+  .chapter-nav.compact button,
+  .chat-history-del,
+  .more,
+  .bubble-del {
+    min-height: 40px;
+  }
+  .more,
+  .bubble-del,
+  .chat-history-del {
+    min-width: 40px;
+  }
+  .ctx button {
+    min-height: 44px;
+  }
+  /* 触屏点链接/卡片不该闪烁蓝色高亮块 */
+  a,
+  button {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* ---- 2b. 宽表：横滑容器（断点故意比 720 宽） ----
+   为什么不用 ≤720px：手机浏览器（含 Chrome 移动模拟）在内容溢出时会把
+   `innerWidth` 撑大，于是「≤720 才生效」的规则刚好失效 → 表格撑宽 →
+   规则失效 → 永远回不来。把断点放到 900，736 这种宽度下规则仍然成立，
+   表格才真的在自己内部横滑。 */
+@media (max-width: 900px) {
+  .aa-table,
+  .bp-table,
+  .up-table,
+  .cost-table {
+    display: block;
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  /* 单元格不许折行：否则九列会被压成一列单字（「¥2.5279」竖着排） */
+  .aa-table th,
+  .aa-table td,
+  .bp-table th,
+  .bp-table td,
+  .up-table th,
+  .up-table td {
+    white-space: nowrap;
+  }
+  .cost-table th,
+  .cost-table td {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
+  /* 顶栏文字按钮改成图标：768 这类宽度下「上一章 / 目录 / 仅图片背景」会被
+     挤成竖排（一个字一行）。只对视觉隐藏，读屏仍能念出名称。 */
+  .reader-head .ghost .lbl,
+  .shelf-head .ghost .lbl {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    clip-path: inset(50%);
+  }
+  .reader-head .ghost {
+    position: relative;
+  }
+}
+
+/* ---- 1b. 721–1024px：播放条改成两行 ----
+   一段被漏掉的区间：桌面的「一行放 9 个控件」在 768px 的平板上会崩，
+   `.now` 被挤成一个字宽（章节名竖着排），控件本身还在挤。
+   这里只改播放条与顶栏文字，其余仍是桌面布局。 */
+@media (max-width: 1024px) {
+  .player {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      "disc now"
+      "ctrl ctrl";
+    column-gap: var(--sp-3);
+    row-gap: var(--sp-2);
+    width: min(62em, 96vw);
+    padding: var(--sp-3) var(--sp-4);
+  }
+  .player .disc {
+    grid-area: disc;
+  }
+  .player .now {
+    grid-area: now;
+  }
+  .player .ctrl {
+    grid-area: ctrl;
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: var(--sp-2);
+  }
+  /* 朗读方式已经在 .now 第二行写着，再挂个 chip 是重复 */
+  .player .chip {
+    display: none;
+  }
+}
+
+/* ---- 2. ≤720px：手机主层 ---- */
+@media (max-width: 720px) {
+  /* 2.1 容器留白：桌面的 64px 竖向留白，在手机上等于「先滚一屏才见到内容」 */
+  .shelf {
+    padding: var(--sp-5) var(--sp-4) var(--sp-7);
+  }
+  .shelf-head {
+    gap: var(--sp-3);
+    padding-bottom: var(--sp-4);
+  }
+  .shelf-head h1 {
+    font-size: 1.9rem;
+  }
+  /* 右上角那排入口在手机上会换行：右对齐，别左一朵右一朵 */
+  .shelf-head-right {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    margin-left: auto;
+  }
+  .providers {
+    padding: var(--sp-4) var(--sp-4) var(--sp-7);
+  }
+  .uploader {
+    margin: var(--sp-4) 0;
+  }
+  .drop {
+    padding: var(--sp-5) var(--sp-4);
+  }
+
+  /* 2.2 宽表本身在 2b 一节（断点 900）处理，这里不再重复 */
+
+  /* 2.3 表单：150px 的 label-width 在 360px 屏上吃掉小半行，一律改到输入框上方 */
+  .el-form-item {
+    display: block;
+  }
+  .el-form-item__label {
+    display: block;
+    width: auto !important;
+    float: none;
+    padding: 0 0 4px !important;
+    line-height: 1.5;
+  }
+  .el-form-item__content {
+    margin-left: 0 !important;
+  }
+  .el-form-item__content > .el-input-number {
+    width: 100%;
+  }
+
+  /* 2.4 抽屉铺满整屏（Element 用行内 width，只能 !important 压） */
+  .el-drawer {
+    width: 100% !important;
+    max-width: 100vw;
+    height: 100dvh;
+  }
+  .el-drawer__header {
+    margin-bottom: 0;
+    padding: var(--sp-3) var(--sp-4);
+  }
+  /* 滚动条放在抽屉内部：抽屉里常有需要横滑的宽表，滚动条贴着屏幕边会盖住表格右端 */
+  .el-drawer__body {
+    padding: var(--sp-3) var(--sp-4) calc(var(--sp-4) + var(--safe-bottom));
+    scrollbar-gutter: stable;
+  }
+
+  /* 2.5 阅读器顶栏：标签收进 .lbl 只留图标（模板里已包好），必要时整排可横滑 */
+  .reader-head {
+    gap: 2px;
+    padding: calc(var(--sp-2) + var(--safe-top)) var(--sp-2) var(--sp-2);
+  }
+  .reader-head .ghost,
+  .shelf-head .ghost {
+    position: relative;
+    padding: 8px;
+    justify-content: center;
+  }
+  .reader-head .ghost .el-icon,
+  .reader-head .ghost svg {
+    font-size: 17px;
+  }
+  .reader-head .title {
+    font-size: 11px;
+    padding-left: var(--sp-1);
+    /* 留一个最小宽度：320px 的老机型上不加这条，书名会被挤到 0 宽、整块消失；
+       放不下时由右侧工具条自己横滑（见下面 .tools 的 overflow-x） */
+    min-width: 4.5em;
+  }
+  /* 「已预生成 x/y」是锦上添花，手机上先让位给按钮 */
+  .reader-head .ready-chip {
+    display: none;
+  }
+  .reader-head .tools {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .reader-head .tools::-webkit-scrollbar {
+    display: none;
+  }
+  /* 「只在宽屏出现」的次要入口：手机上它们在别处有同一个开关 */
+  .only-wide {
+    display: none !important;
+  }
+
+  /* 2.6 正文：两侧收到 16px，底部留出播放条 + 底部安全区的高度 */
+  .page {
+    padding: var(--sp-5) var(--sp-4) calc(156px + var(--safe-bottom));
+  }
+  .chapter-title {
+    font-size: 1.6rem;
+    letter-spacing: 0.08em;
+  }
+  .chapter-meta {
+    margin-bottom: var(--sp-4);
+  }
+
+  /* 2.7 播放条改两行：上排「播放键 + 当前句」，下排可横滑的控制条。
+     桌面那种一行塞 9 个控件的布局在手机上会挤成一条缝。 */
+  .player {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    transform: none;
+    width: 100%;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      "disc now"
+      "ctrl ctrl";
+    column-gap: var(--sp-3);
+    row-gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-3) calc(var(--sp-2) + var(--safe-bottom));
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+  }
+  .player .disc {
+    grid-area: disc;
+    width: 46px;
+    height: 46px;
+  }
+  .player .now {
+    grid-area: now;
+  }
+  .player .ctrl {
+    grid-area: ctrl;
+    flex-wrap: nowrap;
+    /* 必须显式回到左对齐：上面 1024 那段设了居中，
+       居中 + 溢出会把开头两个按钮推到滚动区左侧看不见的地方 */
+    justify-content: flex-start;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+  .player .ctrl::-webkit-scrollbar {
+    display: none;
+  }
+  .player .ctrl button,
+  .player .ctrl select {
+    flex: none;
+    min-height: 38px;
+    font-size: 12px;
+  }
+  /* 朗读方式那行字已经在 .now 的第二行里了，再挂个 chip 就是重复 */
+  .player .chip {
+    display: none;
+  }
+  .pager {
+    gap: var(--sp-3);
+    margin-top: var(--sp-6);
+  }
+  .pager button {
+    min-height: 44px;
+  }
+
+  /* 2.8 书架右键菜单：手机上变成贴底的「操作面板」，拇指够得着，也不会超出视口 */
+  .ctx {
+    left: var(--sp-2) !important;
+    right: var(--sp-2);
+    top: auto !important;
+    bottom: calc(var(--sp-2) + var(--safe-bottom));
+    min-width: 0;
+    padding: 6px 6px calc(6px + var(--safe-bottom));
+  }
+
+  /* 2.9 各种两列网格：手机上改单列，别把输入框压成一条 */
+  .pv-pricing-grid {
+    grid-template-columns: 1fr;
+  }
+  .cost-book .field,
+  .cost-book-meta {
+    min-width: 0;
+    flex: 1 1 100%;
+  }
+
+  /* 2.10 输入框 16px：iOS Safari 在字号 < 16px 时会自作主张放大整个页面 */
+  .chat-input textarea,
+  .chat-input input,
+  .toc-search input,
+  .pv-form input,
+  .pv-form select,
+  .aa-search,
+  .cast-editor input[type="search"],
+  .ip-scope input[type="number"] {
+    font-size: 16px;
+  }
+
+  /* 2.11 各页页眉（样式各自写在自己组件的 scoped 里）：
+       宽屏那套「标题在左、按钮在右」在手机上会把按钮压成一列竖排汉字
+       （「一键恢复」曾经被拆成四个竖字）。这里让工具条另起一行、左对齐。
+       选择器带父级，是为了压过各组件里同名的单类选择器。 */
+  .page-head .tools,
+  .shelf-head .tools,
+  .shelf-head-right {
+    flex-wrap: wrap;
+    width: 100%;
+    margin: 0;
+  }
+
+  /* 2.12 书灵输入区：桌面是「输入框 + 右侧竖排按钮」，
+       手机上那样会只剩半截输入框。改成输入框整行，下面一行放模式与发送。 */
+  .chat-input {
+    flex-wrap: wrap;
+  }
+  .chat-input textarea {
+    flex: 1 1 100%;
+  }
+  .chat-send {
+    flex: 1 1 100%;
+    flex-direction: row;
+    align-items: stretch;
+    gap: var(--sp-2);
+  }
+  .chat-send .mode-switch {
+    flex: 1;
+  }
+  .chat-send .primary {
+    flex: 1;
+    min-height: 40px;
+  }
+  .chat-head-actions {
+    flex-wrap: wrap;
+  }
+}
+
+/* ---- 3. ≤480px：小屏手机再收一档 ---- */
+@media (max-width: 480px) {
+  .shelf {
+    padding: var(--sp-4) var(--sp-3) var(--sp-6);
+  }
+  .page {
+    padding-left: var(--sp-3);
+    padding-right: var(--sp-3);
+  }
+  .card {
+    padding: var(--sp-3);
+  }
+  .card-cover {
+    width: 54px;
+  }
+  .chapter-title {
+    font-size: 1.42rem;
+  }
+  .player .now b {
+    font-size: 12px;
+  }
+}
+

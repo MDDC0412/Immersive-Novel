@@ -186,7 +186,7 @@ defineExpose({ load });
 <template>
   <section v-loading="loading" class="bp">
     <header class="bp-head">
-      <div>
+      <div class="bp-intro">
         <h2>预算</h2>
         <p class="bp-sub">
           超限只暂停任务、不删除；恢复后接着跑。当前暂停：{{ pausedText }}
@@ -341,6 +341,12 @@ defineExpose({ load });
   letter-spacing: 0.05em;
 }
 
+/* 标题块允许被压窄：不然它把「一键恢复」挤成竖排 */
+.bp-intro {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
 .bp-sub {
   margin: var(--sp-1) 0 0;
   color: var(--fg-3);
@@ -388,6 +394,20 @@ defineExpose({ load });
 
 .bp-table td.warn {
   color: var(--accent);
+}
+
+/* 手机/窄屏：页眉按钮另起一行。
+   断点用 900 而不是 720：内容溢出时手机浏览器会把 innerWidth 撑大，
+   ≤720 的规则会因此失效，导致「表格撑宽 → 规则失效」的死循环。
+   横滑容器与 nowrap 由 app.css 的「宽表」一节统一提供。 */
+@media (max-width: 900px) {
+  .bp-head {
+    flex-wrap: wrap;
+    gap: var(--sp-3);
+  }
+  .bp-actions {
+    flex-wrap: wrap;
+  }
 }
 
 .bp-state {

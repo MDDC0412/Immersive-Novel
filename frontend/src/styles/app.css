@@ -626,6 +626,26 @@ button:disabled {
   color: #222;
 }
 
+/* 手机上才有的「更多播放选项」入口：桌面把控件都摆在播放条上，用不着它 */
+.player .p-more {
+  display: none;
+  grid-area: more;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--fg-2);
+  font-family: var(--font-ui);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.player .p-more:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 /* 索引面板 */
 .index-panel {
   display: flex;
@@ -2687,8 +2707,10 @@ select option {
     margin-bottom: var(--sp-4);
   }
 
-  /* 2.7 播放条改两行：上排「播放键 + 当前句」，下排可横滑的控制条。
-     桌面那种一行塞 9 个控件的布局在手机上会挤成一条缝。 */
+  /* 2.7 播放条改两行：上排「播放键 + 当前句 + 更多」，下排「上一句 / 下一句 / 朗读方式 / 语速」。
+     手机只有 320–430 宽，桌面那 9 个控件无论怎么排都放不下；以前靠横向滚动，
+     结果「跟随」「预生成」这些按钮藏在屏幕外——文案却说「跟随已暂停」，等于没法操作。
+     现在只留最常用的四个控件，其余进「⋯」面板，一行就能看全，不需要横滑。 */
   .player {
     left: 0;
     right: 0;
@@ -2696,10 +2718,10 @@ select option {
     transform: none;
     width: 100%;
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas:
-      "disc now"
-      "ctrl ctrl";
+      "disc now more"
+      "ctrl ctrl ctrl";
     column-gap: var(--sp-3);
     row-gap: var(--sp-2);
     padding: var(--sp-2) var(--sp-3) calc(var(--sp-2) + var(--safe-bottom));
@@ -2716,12 +2738,21 @@ select option {
   .player .now {
     grid-area: now;
   }
+  /* 「浏览器朗读 · 旁白」这类说明右边下拉里已经有，窄屏不再重复占一行 */
+  .player .now .mode {
+    display: none;
+  }
+  .player .p-more {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 17px;
+  }
   .player .ctrl {
     grid-area: ctrl;
     flex-wrap: nowrap;
-    /* 必须显式回到左对齐：上面 1024 那段设了居中，
-       居中 + 溢出会把开头两个按钮推到滚动区左侧看不见的地方 */
-    justify-content: flex-start;
+    justify-content: space-between;
+    gap: var(--sp-2);
     overflow-x: auto;
     overscroll-behavior-x: contain;
     padding-bottom: 2px;
@@ -2735,6 +2766,13 @@ select option {
     flex: none;
     min-height: 38px;
     font-size: 12px;
+  }
+  /* 两个下拉吃掉剩余宽度（音色名可能很长），按钮保持原尺寸 */
+  .player .ctrl select {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: none;
+    text-overflow: ellipsis;
   }
   /* 朗读方式那行字已经在 .now 的第二行里了，再挂个 chip 就是重复 */
   .player .chip {
@@ -2838,6 +2876,31 @@ select option {
   }
   .player .now b {
     font-size: 12px;
+  }
+
+  /* 320–480 的屏上，第二行必须同时放下「上一句 / 下一句 / 朗读方式 / 语速」：
+     收紧按钮内边距，语速给固定窄宽，剩下的宽度全留给音色下拉——
+     否则两个下拉会一起被压成「浏览…」「1.…」，谁也读不出是什么。 */
+  .player {
+    padding-left: var(--sp-2);
+    padding-right: var(--sp-2);
+  }
+  .player .ctrl {
+    gap: 6px;
+  }
+  .player .ctrl button {
+    padding: 0 8px;
+    font-size: 11.5px;
+    letter-spacing: 0.04em;
+  }
+  .player .ctrl select {
+    font-size: 11.5px;
+    padding: 0 4px;
+    letter-spacing: 0.02em;
+  }
+  .player .ctrl select:last-of-type {
+    flex: 0 0 auto;
+    width: 64px;
   }
 }
 

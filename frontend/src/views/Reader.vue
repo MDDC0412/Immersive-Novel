@@ -8,6 +8,7 @@ import {
   Collection,
   Microphone,
   Moon,
+  MoreFilled,
   Picture,
   Sunny,
   View,
@@ -28,6 +29,7 @@ import { voicesApi } from "@/api/voices";
 import ChapterNav from "@/components/ChapterNav.vue";
 import ChapterToc from "@/components/ChapterToc.vue";
 import ChatPanel from "@/components/ChatPanel.vue";
+import PlayerOptions from "@/components/PlayerOptions.vue";
 import SceneBackground from "@/components/SceneBackground.vue";
 import ScenePanel from "@/components/ScenePanel.vue";
 import { useAutoCenter } from "@/composables/useAutoCenter";
@@ -39,7 +41,15 @@ const props = defineProps<{ bookId: number }>();
 const router = useRouter();
 const player = usePlayerStore();
 // 播放时让当前句停在中间（自己扣掉顶栏与播放条，不用 scrollIntoView）
-const { following, centerCurrent, toggle: toggleFollow } = useAutoCenter();
+const {
+  following,
+  centerCurrent,
+  resume: resumeFollow,
+  toggle: toggleFollow,
+} = useAutoCenter();
+
+/** 手机上的「播放选项」底部面板：低频但重要的开关（书签 / 预生成 / 连播 / 跟随 / 背景）。 */
+const moreOpen = ref(false);
 
 const AUTO_NEXT_KEY = "novel:autonext";
 /** 一章播完自动进下一章。用户可随时关掉，选择记在本地。 */
@@ -203,6 +213,13 @@ function bookmarkPosition() {
   const seg = player.playing ? (player.current?.seg_idx ?? visibleSeg.value) : visibleSeg.value;
   return { chapter, seg, where: `${chapter.title} · 第 ${seg + 1} 段` };
 }
+
+/** 面板上先显示「会记在哪」，省得点完才发现记错了位置（与 bookmarkPosition 同源）。 */
+const bookmarkWhere = computed(() => {
+  const seg = player.playing ? (player.current?.seg_idx ?? visibleSeg.value) : visibleSeg.value;
+  const title = current.value?.title ?? "本章";
+  return `${title} · 第 ${seg + 1} 段`;
+});
 
 /** 真正写书签：服务端允许倒退，本地同步覆盖；先取消待触发的自动上报，避免刚改完又被写回旧章。 */
 async function writeBookmark(): Promise<boolean> {
@@ -778,17 +795,23 @@ onBeforeUnmount(() => {
         role="button"
         tabindex="0"
         :title="following ? '点击回到当前句' : '跟随已暂停，点一下恢复并回中'"
-        @click="centerCurrent()"
-        @keydown.enter="centerCurrent()"
+        @click="resumeFollow()"
+        @keydown.enter="resumeFollow()"
       >
         <b>{{ chapterTitle }}</b>
         <span>
-          {{ player.idx + 1 }} / {{ player.total || 0 }} 句 · {{ modeLabel }}
+          <span class="nums">{{ player.idx + 1 }} / {{ player.total || 0 }} 句</span>
+          <!-- 手机上这一截被隐藏：右边的下拉本来就写着「浏览器朗读 / 龙颜」，重复一遍只是占地方 -->
+          <span class="mode">· {{ modeLabel }}</span>
           <em v-if="player.buffering" class="follow-hint">合成中…</em>
           <em v-if="pendingCount" class="follow-hint">还缺 {{ pendingCount }} 句</em>
           <em v-if="!following" class="follow-hint">跟随已暂停</em>
         </span>
       </div>
+      <!-- 手机上放不下全部控件：低频开关收进这里，比藏在横向滚动区里可靠 -->
+      <button class="p-more" type="button" title="更多播放选项" @click="moreOpen = true">
+        <el-icon><MoreFilled /></el-icon>
+      </button>
       <div class="ctrl">
         <button :disabled="player.idx <= 0" @click="player.prev()">上一句</button>
         <button :disabled="player.idx + 1 >= player.total" @click="player.next()">下一句</button>
@@ -818,14 +841,14 @@ onBeforeUnmount(() => {
           <option :value="3">3.0×</option>
         </select>
         <button
-          class="toggle"
+          class="toggle only-wide"
           title="把当前章与当前段更新为书签；允许往回改（防剧透范围会跟着变）"
           @click="markReadHere"
         >
           更新书签
         </button>
         <button
-          class="toggle"
+          class="toggle only-wide"
           :class="{ on: prefetching }"
           :disabled="prefetching"
           title="把本章所有句子先合成好，之后播放不用再等；Edge 免费，云端音色会计费"
@@ -834,7 +857,7 @@ onBeforeUnmount(() => {
           {{ prefetching ? (ttsProgress ? `预生成 ${ttsProgress}%` : "预生成中…") : "预生成本章" }}
         </button>
         <button
-          class="toggle"
+          class="toggle only-wide"
           :class="{ on: autoNext }"
           :title="autoNext ? '一章播完自动接下一章：已开' : '一章播完自动接下一章：已关'"
           @click="toggleAutoNext"
@@ -842,7 +865,7 @@ onBeforeUnmount(() => {
           连播
         </button>
         <button
-          class="toggle"
+          class="toggle only-wide"
           :class="{ on: following }"
           :title="following ? '当前句自动居中：已开' : '当前句自动居中：已暂停'"
           @click="toggleFollow"
@@ -852,6 +875,31 @@ onBeforeUnmount(() => {
       </div>
       <span class="chip" :class="{ warn: player.current?.engine === 'browser' }">{{ modeLabel }}</span>
     </footer>
+
+    <PlayerOptions
+      v-model:open="moreOpen"
+      :bookmark-where="bookmarkWhere"
+      :auto-next="autoNext"
+      :following="following"
+      :image-only="imageOnly"
+      :prefetching="prefetching"
+      :tts-progress="ttsProgress"
+      @bookmark="
+        () => {
+          moreOpen = false;
+          void markReadHere();
+        }
+      "
+      @prefetch="
+        () => {
+          moreOpen = false;
+          void pregenerateChapter();
+        }
+      "
+      @toggle-auto-next="toggleAutoNext"
+      @toggle-follow="toggleFollow"
+      @toggle-image-only="toggleImageOnly"
+    />
 
     <el-drawer v-model="tocOpen" title="目录" size="320px" direction="ltr">
       <ChapterToc
